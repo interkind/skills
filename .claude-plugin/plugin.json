@@ -1,0 +1,11 @@
+{
+  "name": "interkind",
+  "description": "interkind's agent skills. flow lets an agent fill, review, sign and submit the interkind steps waiting on its roles.",
+  "author": {
+    "name": "interkind",
+    "url": "https://github.com/interkind"
+  },
+  "repository": "https://github.com/interkind/skills",
+  "license": "MIT",
+  "keywords": ["interkind", "agents", "workflows", "signing"]
+}

@@ -1,0 +1,17 @@
+{
+  "name": "interkind",
+  "owner": {
+    "name": "interkind",
+    "url": "https://github.com/interkind"
+  },
+  "description": "interkind's agent skills as a Claude Code plugin.",
+  "plugins": [
+    {
+      "name": "interkind",
+      "source": "./",
+      "description": "interkind's agent skills. flow lets an agent fill, review, sign and submit the interkind steps waiting on its roles.",
+      "category": "productivity",
+      "keywords": ["interkind", "agents", "workflows", "signing"]
+    }
+  ]
+}

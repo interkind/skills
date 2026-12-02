@@ -1,10 +1,10 @@
 {
-  "name": "interkind-agent-cli",
-  "description": "Source for the interkind-flow skill's scripts/interkind.mjs, bundled into one file by build.mjs.",
+  "name": "interkind-flow-cli",
+  "description": "Source for the flow skill's scripts/interkind.mjs, bundled into one file by build.mjs.",
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=18.17"
+    "node": ">=22"
   },
   "scripts": {
     "build": "node build.mjs",

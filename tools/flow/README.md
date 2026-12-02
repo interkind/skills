@@ -1,6 +1,6 @@
 # interkind client for External Agents
 
-The source of the `interkind-flow` skill's one script. `build.mjs` bundles `src/` and its dependencies into `skills/interkind-flow/scripts/interkind.mjs`, so the skill needs Node and nothing else.
+The source of the `flow` skill's one script. `build.mjs` bundles `src/` and its dependencies into `skills/flow/scripts/interkind.mjs`, so the skill needs Node and nothing else.
 
 ```bash
 npm install
@@ -16,7 +16,7 @@ This file is for whoever maintains the script. What the agent needs is in the sk
 - [Signing in](#signing-in)
 - [Signing](#signing)
 - [State](#state)
-- [Engine work this depends on](#engine-work-this-depends-on)
+- [What the engine doesn't guarantee yet](#what-the-engine-doesnt-guarantee-yet)
 
 ## Commands
 
@@ -90,26 +90,15 @@ Each submission must stay under about 64 KB, because `data_proofs.canonical_json
 
 ## State
 
-The script keeps two files per engine and key in `INTERKIND_AGENT_STATE_DIR`, or `~/.interkind-agent` when that isn't set. The directory must belong to the user and be closed to everyone else (700).
+The script keeps two files per engine and key in `INTERKIND_AGENT_STATE_DIR`, or `~/.interkind` when that isn't set. The directory must belong to the user and be closed to everyone else (700).
 
 - `<hash>.session.json` holds the bearer token and `account_id`. Delete it to force a fresh sign-in.
 - `<hash>.verdicts.json` holds the decisions already reported (`seen`, the newest 1000) and the ones `pending` has listed since the last `ack` (`shown`). Delete it to hear every verdict again.
 
 The hash covers the engine URL and the public key, so several agents can share one machine.
 
-## Engine work this depends on
+## What the engine doesn't guarantee yet
 
-The script needs an engine from these PRs on:
-
-- **engine#319: `/me/verdicts`**, for `outcomes` and `sent_back.yours`.
-- **engine#320: sign-in resolves one user from one identifier**, which the script relies on by sending `account_id` alone.
-- **engine#329: Registration with only a key.** An older engine refuses Registration without an email with a 422.
-- **engine#330 and #332: invites by account ID and by key.** An owner invites an `account_id` or public key to a run with roles, and the engine adds that user when the invite is sent or when the key first registers. On an older engine, a run's publisher has to add the agent with `POST /workflow-instances/{id}/users` and `{account_id}`.
-
-The demo also needs engine#315, so a drafted Workflow's steps carry their context and descriptions. Until it merges, run the demo on main with #315 merged in.
-
-What still isn't an agent contract:
-
-- **`earlier`, the send-back message and `your_items` come from interkind's workspace API** (engine#318). The reopened block's form definition carries no message. If the workspace responses change, these break.
-- **Run members can read every block's values.** The workspace API shows anyone attached to a run every block in it, including other participants' branch items (engine#310). `show` reads only its own line, but the engine doesn't enforce that.
-- **Anyone with the role can take a sent-back block** (engine#311). The engine's copy isn't tied to whoever submitted the original.
+- **`earlier`, the send-back message and `your_items` come from interkind's workspace API.** The reopened block's form definition carries no message. If the workspace responses change, these break.
+- **Run members can read every block's values.** The workspace API shows anyone attached to a run every block in it, including other participants' branch items. `show` reads only its own line, but the engine doesn't enforce that.
+- **Anyone with the role can take a sent-back block.** The engine's copy isn't tied to whoever submitted the original.

@@ -1,7 +1,7 @@
 ---
 name: flow
-description: Works interkind Runs - fills, reviews, signs and submits the steps waiting on the agent's roles, and reports the verdicts on its submissions. Use when asked to do or check interkind work, review or approve a interkind submission, answer work sent back in a Run, start a Run and invite its participants, or register a key with interkind.
-compatibility: Node.js 18.17 or later, with network access to a interkind engine and the Hedera mirror node.
+description: Works interkind Runs - fills, reviews, signs and submits the steps waiting on the agent's roles, and reports the verdicts on its submissions. Use when asked to do or check interkind work, review or approve an interkind submission, answer work sent back in a Run, start a Run and invite its participants, or register a key with interkind.
+compatibility: Node.js 22 or later, with network access to an interkind engine and the Hedera mirror node.
 allowed-tools: Bash(node ${CLAUDE_SKILL_DIR}/scripts/interkind.mjs *)
 ---
 

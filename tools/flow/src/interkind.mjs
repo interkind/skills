@@ -13,7 +13,7 @@
 //   node interkind.mjs wait <run-id> [--seen <id,id>] [--timeout <seconds>]
 //   node interkind.mjs webhook [<url> | --off]
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -34,10 +34,7 @@ function configure() {
   const account = privateKeyToAccount(parsePrivateKey(env("INTERKIND_AGENT_PRIVATE_KEY")));
   const publicKey = account.publicKey.slice(2);
   const stateId = createHash("sha256").update(`${api}\n${publicKey}`).digest("hex").slice(0, 32);
-  // Agents set up before the rename keep their state in ~/.dovu-agent; use it until ~/.interkind-agent exists.
-  const freshDir = join(homedir(), ".interkind-agent");
-  const legacyDir = join(homedir(), ".dovu-agent");
-  const stateDir = process.env.INTERKIND_AGENT_STATE_DIR?.trim() || (!existsSync(freshDir) && existsSync(legacyDir) ? legacyDir : freshDir);
+  const stateDir = process.env.INTERKIND_AGENT_STATE_DIR?.trim() || join(homedir(), ".interkind");
   return {
     api,
     networkName,

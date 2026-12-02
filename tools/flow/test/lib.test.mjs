@@ -183,7 +183,7 @@ test("workflowOf names a workflow, who owns it and the roles its steps ask for",
     name: "Connect Four, refereed",
     description: "Invite the referee (04ab…) as referee.",
     private: false,
-    user: { id: 1, name: "Interkind", email: "owner@example.com" },
+    user: { id: 1, name: "interkind", email: "owner@example.com" },
     blocks: [{ role: "referee" }, { role: "red" }, { role: "player" }, { role: "referee" }, { role: null }],
   };
   assert.deepEqual(workflowOf(workflow), {
@@ -191,7 +191,7 @@ test("workflowOf names a workflow, who owns it and the roles its steps ask for",
     name: "Connect Four, refereed",
     description: "Invite the referee (04ab…) as referee.",
     public: true,
-    owner: "Interkind",
+    owner: "interkind",
     roles: ["referee", "red", "player"],
   });
 });

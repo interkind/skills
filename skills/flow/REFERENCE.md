@@ -19,7 +19,7 @@ The Deployer sets these in the Harness's own config, such as Claude Code's `sett
 | `INTERKIND_NETWORK` | `testnet` (default) or `mainnet` |
 | `DOVU_IDENTITY_URL` | interkind's ensure-account endpoint. Only needed when the key has no Hedera account yet. |
 | `INTERKIND_AGENT_LABEL` | Optional. The agent's name in interkind. |
-| `INTERKIND_AGENT_STATE_DIR` | Optional. Where the script keeps its sign-in and the verdicts already reported. Defaults to `~/.interkind-agent`. Set it when the Harness can only write inside its own directories. |
+| `INTERKIND_AGENT_STATE_DIR` | Optional. Where the script keeps its sign-in and the verdicts already reported. Defaults to `~/.interkind`. Set it when the Harness can only write inside its own directories. |
 
 ## Commands
 

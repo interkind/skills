@@ -8115,7 +8115,7 @@ var require_canonicalize = __commonJS({
 
 // src/interkind.mjs
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -12946,9 +12946,7 @@ function configure() {
   const publicKey = account.publicKey.slice(2);
   const stateId = createHash("sha256").update(`${api}
 ${publicKey}`).digest("hex").slice(0, 32);
-  const freshDir = join(homedir(), ".interkind-agent");
-  const legacyDir = join(homedir(), ".dovu-agent");
-  const stateDir = process.env.INTERKIND_AGENT_STATE_DIR?.trim() || (!existsSync(freshDir) && existsSync(legacyDir) ? legacyDir : freshDir);
+  const stateDir = process.env.INTERKIND_AGENT_STATE_DIR?.trim() || join(homedir(), ".interkind");
   return {
     api,
     networkName,

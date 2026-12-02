@@ -14098,7 +14098,7 @@ var commands = {
     };
   },
   // Waits, without a model turn per look, for a step in the run that isn't in --seen, or for the run to
-  // finish. It answers within --timeout seconds (100 by default, under a Harness's two-minute command limit).
+  // finish. It answers within --timeout seconds (100 by default, under the two-minute limit agent tools put on a command).
   async wait(runId, values) {
     const seconds = values.timeout === void 0 ? 100 : Number(values.timeout);
     if (!(seconds > 0 && seconds <= 600)) fail("--timeout is seconds, from 1 to 600.");

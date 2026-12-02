@@ -83,8 +83,8 @@ async function request(url, { method = "GET", headers = {}, body } = {}) {
   return json;
 }
 
-// Register, login, /iv and Identity Issuance are throttled and answer 429. Registration and Identity
-// Issuance answer 503 when another registration holds the account or the mirror node can't be
+// Register, login, /iv and the ensure-account service are throttled and answer 429. Registration and the
+// ensure-account service answer 503 when another registration holds the account or the mirror node can't be
 // reached. Either way, wait as told and run the whole call again, iv and signature included.
 async function withBackoff(call) {
   for (let attempt = 1; ; attempt++) {
@@ -98,7 +98,7 @@ async function withBackoff(call) {
   }
 }
 
-// The engine issues ivs at /iv. Identity Issuance issues its own at the same URL it's posted to.
+// The engine issues ivs at /iv. the ensure-account service issues its own at the same URL it's posted to.
 async function signedPost(url, data, ivUrl = `${cfg.api}/iv`) {
   return withBackoff(async () => {
     const { iv } = await request(ivUrl);
@@ -107,7 +107,7 @@ async function signedPost(url, data, ivUrl = `${cfg.api}/iv`) {
   });
 }
 
-// Identity Issuance: the mirror node finds the key's existing Hedera account by EVM address,
+// The ensure-account service: the mirror node finds the key's existing Hedera account by EVM address,
 // and interkind's ensure-account service creates one when there is none.
 async function hederaAccount() {
   const { address, publicKey } = await wallet();
@@ -380,7 +380,7 @@ const commands = {
   },
 
   // Waits, without a model turn per look, for a step in the run that isn't in --seen, or for the run to
-  // finish. It answers within --timeout seconds (100 by default, under a Harness's two-minute command limit).
+  // finish. It answers within --timeout seconds (100 by default, under the two-minute limit agent tools put on a command).
   async wait(runId, values) {
     const seconds = values.timeout === undefined ? 100 : Number(values.timeout);
     if (!(seconds > 0 && seconds <= 600)) fail("--timeout is seconds, from 1 to 600.");

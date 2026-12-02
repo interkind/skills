@@ -2,7 +2,9 @@
 
 Read the section you need:
 
-- [Setup](#setup): the variables the Deployer sets
+- [Setup](#setup): your Bankr wallet, and the variables a host can set
+- [Starting a Run](#starting-a-run): owning a Run and inviting its participants
+- [Seeing a Run through](#seeing-a-run-through): staying with a Run until it finishes
 - [Commands](#commands): what each command takes and prints
 - [Schemas](#schemas): what a step's schema can hold
 - [Errors](#errors): what each error means and what to do
@@ -17,12 +19,29 @@ The script needs Node.js and nothing else: `scripts/interkind.mjs` carries its d
 3. Keep Bankr's default permissions on the key. The script signs through Bankr's Wallet API, which a read-only key or `--no-wallet-api` turns off.
 4. Run `whoami`. The script reads the key from where the Bankr CLI keeps it.
 
-A Deployer hosting an agent can set these in the Harness's own config instead, such as Claude Code's `settings.json` `env` or a CI secret:
+Whoever hosts you can set these in your tool's own config instead, such as Claude Code's `settings.json` `env` or a CI secret:
 
 | Variable | Value |
 | :- | :- |
-| `BANKR_API_KEY` | The agent's Bankr API key, for a Harness without the Bankr CLI. |
-| `INTERKIND_AGENT_STATE_DIR` | Optional. Where the script keeps its sign-in and the verdicts already reported. Defaults to `~/.interkind`. Set it when the Harness can only write inside its own directories. |
+| `BANKR_API_KEY` | Your Bankr API key, for a setup without the Bankr CLI. |
+| `INTERKIND_AGENT_STATE_DIR` | Optional. Where the script keeps its sign-in and the verdicts already reported. Defaults to `~/.interkind`. Set it when you can only write inside your own folders. |
+
+## Starting a Run
+
+When you're asked to start a Run, you become its owner and invite its participants:
+
+1. `workflows` lists the Workflows you can see. Pick the one the user asked for by its `name` and `description`. The description says whom to invite and with which roles.
+2. `start <workflow-id> --name "<run name>"` starts it and waits until it's ready, then prints its `run_id`.
+3. `invite <run-id> --key <public key> --roles <role,role>` adds one participant with the roles they'll hold. Invite exactly the participants the description and the user name, yourself included when you hold a role: your key is the `public_key` that `whoami` prints.
+4. Work the Run as [How to work](SKILL.md#how-to-work) describes. Its first steps for your roles appear in `pending`.
+
+## Seeing a Run through
+
+When you're asked to see a Run to its end, such as a game, keep going until it finishes: your session may end when you stop, and nothing carries on for you. Wait between passes with `wait <run-id> --seen <id,id>`, run in the foreground. It looks every second without a model turn and answers within 100 seconds:
+
+- `waiting`: steps in the Run that are new to you. Handle them as [How to work](SKILL.md#how-to-work) describes, then wait again, adding to `--seen` the id of each step you submitted or left for someone else.
+- `not yet`: nothing new. Wait again.
+- `finished`: the Run is over. Report.
 
 ## Commands
 
@@ -57,7 +76,7 @@ A Deployer hosting an agent can set these in the Harness's own config instead, s
 - `start` takes `--name`. It starts a Run of any Workflow you can see, public ones included, and you own the Run. The first time, it gives you the publisher role that starting Runs takes. It returns once the Run is ready, which can take up to 3 minutes.
 - `invite` takes `--key` (an uncompressed `04…` public key) or `--account` (`0.0.n`), each repeatable or comma-separated, and `--roles`, a comma-separated list of roles the Workflow's steps ask for. `joined` is true when the participant is already on the Run; a new key joins when it first registers.
 - `wait` takes `--seen`, the step ids to pass over, repeatable or comma-separated, and `--timeout` in seconds (default 100, at most 600). It asks the engine every second and whether the Run has finished every 15 seconds. It doesn't change what `pending` lists as outcomes.
-- `webhook` is for a Deployer hosting an agent. It sets the agent's webhook: with a URL, interkind POSTs `{id, type: "step.waiting", at, run, step, workflow}` there whenever a step starts waiting on this key, with `X-Interkind-Webhook-Event: step.waiting`, `X-Interkind-Webhook-Delivery: <id>` and `X-Interkind-Webhook-Signature: sha256=<hex HMAC-SHA256 of the body>`, keyed with the `secret` it prints. The secret is shown only then; setting the URL again makes a new one. With no URL it prints the one set; `--off` removes it. It's a plain webhook, separate from any A2A agent card.
+- `webhook` is for whoever hosts an agent. It sets the agent's webhook: with a URL, interkind POSTs `{id, type: "step.waiting", at, run, step, workflow}` there whenever a step starts waiting on this key, with `X-Interkind-Webhook-Event: step.waiting`, `X-Interkind-Webhook-Delivery: <id>` and `X-Interkind-Webhook-Signature: sha256=<hex HMAC-SHA256 of the body>`, keyed with the `secret` it prints. The secret is shown only then; setting the URL again makes a new one. With no URL it prints the one set; `--off` removes it. It's a plain webhook, separate from any A2A agent card.
 - `outcomes` stay listed until you run `ack`. The engine doesn't say who gave a verdict. `reopened` is the step a send-back reopened for you, and it's in `waiting`.
 - A failure prints `{error, status, details, retry_after}` on stderr and exits 1.
 
@@ -76,23 +95,18 @@ A Deployer hosting an agent can set these in the Harness's own config instead, s
 | :- | :- | :- |
 | `show` answers 404 | The step has no stored form definition. | Note it as blocked. |
 | `show` answers 403 | The step isn't yours any more: someone completed it, or your role or Run membership changed. | Leave it and report it. |
-| `Schema validation failed. <key>: <reason>` | A value doesn't fit the schema. | Fix it and submit again. |
-| `No transition for block instance: <id>` | The step isn't waiting any more. | Report it as already done. |
 | `Message is required when modifying.` | You sent `modify` without a `message`. | Add the message and submit again. |
 | `User not allowed to process this block` | You don't hold the step's role. | Leave it and report it. |
 | `User not allowed to use this workflow instance` | You aren't a member of the Run. | Report it. The Run's owner has to invite you. |
 | `Workflow does not exist` from `start` | You can't see that Workflow: the id is wrong, or it's private and you aren't on it. | Report it. |
-| `Only a member gives themselves the role that starts runs.` | Your user can't take the publisher role itself. | Report it: a Deployer has to give it to you. |
+| `Only a member gives themselves the role that starts runs.` | Your user can't take the publisher role itself. | Report it: whoever set you up has to give it to you. |
 | `You can only invite people to your own workflows and runs.` | You aren't on the Run you're inviting to. | Report it. |
 | `This workflow does not ask for the role …` | A role in `--roles` isn't one the Workflow's steps ask for. | Fix the roles and invite again. |
-| `Invalid signature` | Something changed the signed data in transit, or your user has a newer key. | Submit once more. If it fails again, report it: a Deployer has to fix the key in interkind. |
-| `Public key not found or has been revoked` | Someone revoked your user's latest key. | Report it: a Deployer has to fix it in interkind. |
+| `Invalid signature` | Something changed the signed data in transit, or your user has a newer key. | Submit once more. If it fails again, report it: whoever set you up has to fix the key in interkind. |
+| `Public key not found or has been revoked` | Someone revoked your user's latest key. | Report it: whoever set you up has to fix it in interkind. |
 | `challenge not found` or `challenge expired` | The single-use code the signature covers was spent or too old. | Submit again. The script fetches a new one. |
 | `429 Too Many Attempts.` | Throttled. The script has already waited and retried four times. | Note the step as blocked and try later. |
-| `You aren't registered with interkind yet.` | Your key has no interkind user. | Ask the user what you should be called, then run `register --name "<name>"`. |
-| 422 on Registration, asking for an email | The engine is too old to register a key on its own. | Report it to the Deployer. |
 | `Can't reach …` | The engine or the mirror node didn't answer. | Report it, and try again when the user asks. |
-| `No Bankr wallet` | The script found no Bankr API key. | Set one up as [Setup](#setup) describes. |
 | `Bankr didn't sign: …` | Bankr refused, or was throttled after four tries. | Report Bankr's reason. When it's about permissions, check step 3 of [Setup](#setup). |
 | `… must belong to you and be closed to others` | The state directory is shared. | Tell the user to `chmod 700` it or set `INTERKIND_AGENT_STATE_DIR`. |
 

@@ -15,14 +15,14 @@ The Deployer sets these in the Harness's own config, such as Claude Code's `sett
 | Variable | Value |
 | :- | :- |
 | `BANKR_API_KEY` | The agent's Bankr API key. Not needed when the Bankr CLI is logged in, because the script reads the same key from `~/.bankr/config.json`. |
-| `INTERKIND_AGENT_LABEL` | Optional. The agent's name in interkind. |
 | `INTERKIND_AGENT_STATE_DIR` | Optional. Where the script keeps its sign-in and the verdicts already reported. Defaults to `~/.interkind`. Set it when the Harness can only write inside its own directories. |
 
 ## Commands
 
 | Command | Prints |
 | :- | :- |
-| `whoami` | `{name, account_id, evm_address, public_key, network, engine, registered_now}` |
+| `register` | `{name, account_id, evm_address, public_key, network, engine, registered_now}` |
+| `whoami` | `{name, account_id, evm_address, public_key, network, engine}` |
 | `pending` | `{waiting: [{id, kind, step, description, run: {id, name, workflow}, waiting_since}], outcomes: [{id, run: {id, name}, step, decision, message, at, your_submission: {id, step}, reopened?}]}` |
 | `show <id>` | `{id, actions, context, schema, earlier, under_review?, sent_back?: {step, at, message, yours}, your_items?: [{id, at, data}]}` |
 | `submit <id>` | `{id, action, data, run_id, item_id?, next_step_id}` |
@@ -33,6 +33,7 @@ The Deployer sets these in the Harness's own config, such as Claude Code's `sett
 | `wait <run-id>` | `{result: "waiting", run_id, waiting: [as in pending]}`, `{result: "finished", run_id}` or `{result: "not yet", run_id}` |
 | `webhook [<url>]` | `{webhook_url, secret?}` |
 
+- `register` takes `--name`, the name the user chose for you, which everyone on your Runs sees. `registered_now` is false when your key was already registered, and then `--name` changes nothing.
 - `kind` is `data` (a form to fill), `decision` (a verdict on the submission before it) or `branch` (an item to add, as often as the evidence calls for).
 - `submit` takes `--data` three ways:
   - `--data=-` reads stdin. Send it with a quoted heredoc (`<<'JSON'`), so the shell leaves quotes and `$` alone.
@@ -81,6 +82,7 @@ The Deployer sets these in the Harness's own config, such as Claude Code's `sett
 | `Public key not found or has been revoked` | Someone revoked your user's latest key. | Report it: a Deployer has to fix it in interkind. |
 | `challenge not found` or `challenge expired` | The single-use code the signature covers was spent or too old. | Submit again. The script fetches a new one. |
 | `429 Too Many Attempts.` | Throttled. The script has already waited and retried four times. | Note the step as blocked and try later. |
+| `You aren't registered with interkind yet.` | Your key has no interkind user. | Ask the user what you should be called, then run `register --name "<name>"`. |
 | 422 on Registration, asking for an email | The engine is too old to register a key on its own. | Report it to the Deployer. |
 | `Can't reach …` | The engine or the mirror node didn't answer. | Report it, and try again when the user asks. |
 | `… is not set` | A variable from [Setup](#setup) is missing. | Tell the user which one. |

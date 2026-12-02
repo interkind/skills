@@ -13834,7 +13834,6 @@ function wallet() {
 ${identity.publicKey}`).digest("hex").slice(0, 32);
     return {
       ...identity,
-      label: process.env.INTERKIND_AGENT_LABEL?.trim() || `agent-${identity.address.slice(2, 8).toLowerCase()}`,
       // The token can be thrown away; the verdicts already reported can't, so they live apart.
       sessionFile: join2(cfg.stateDir, `${stateId}.session.json`),
       verdictsFile: join2(cfg.stateDir, `${stateId}.verdicts.json`)
@@ -13910,21 +13909,28 @@ var writeState = (file, value) => {
   if (process.getuid && (dir.uid !== process.getuid() || dir.mode & 63)) fail(`${cfg.stateDir} must belong to you and be closed to others (chmod 700).`);
   writeFileSync(file, JSON.stringify(value), { mode: 384 });
 };
+var NOT_REGISTERED = /user not found/i;
 async function session({ fresh = false } = {}) {
-  const { sessionFile, label } = await wallet();
+  const { sessionFile } = await wallet();
   const cached = readState(sessionFile);
   if (cached.token && !fresh) return cached;
   const account_id = cached.account_id ?? await hederaAccount();
   let token;
-  let registered = false;
   try {
     ({ token } = await signedPost(`${cfg.api}/users/login`, { account_id }));
   } catch (error) {
-    if (!/user not found/i.test(error.message)) throw error;
-    ({ token, registered } = await signedPost(`${cfg.api}/users/wallet-register`, { account_id, name: label }));
+    if (!NOT_REGISTERED.test(error.message)) throw error;
+    const unregistered = new Error(`You aren't registered with interkind yet. Ask the user what you should be called, then run register --name "<name>".`);
+    throw Object.assign(unregistered, { unregistered: true });
   }
   writeState(sessionFile, { account_id, token });
-  return { account_id, token, registered };
+  return { account_id, token };
+}
+async function register(name) {
+  const { sessionFile } = await wallet();
+  const account_id = await hederaAccount();
+  const { token } = await signedPost(`${cfg.api}/users/wallet-register`, { account_id, name });
+  writeState(sessionFile, { account_id, token });
 }
 async function engine(path, { method = "GET", action, data, body } = {}) {
   for (let attempt = 0; ; attempt++) {
@@ -13992,21 +13998,26 @@ function readData(arg) {
     return fail(`--data is not valid JSON: ${error.message}`);
   }
 }
+async function profile() {
+  const { account_id } = await session();
+  const me = await engine("/users/me");
+  const { address, publicKey } = await wallet();
+  return { name: me.name, account_id: me.account_id ?? account_id, evm_address: address, public_key: publicKey, network: cfg.networkName, engine: cfg.api };
+}
 var commands = {
-  async whoami() {
-    const { account_id, registered } = await session();
-    const me = await engine("/users/me");
-    const { address, publicKey } = await wallet();
-    return {
-      name: me.name,
-      account_id: me.account_id ?? account_id,
-      evm_address: address,
-      public_key: publicKey,
-      network: cfg.networkName,
-      engine: cfg.api,
-      registered_now: Boolean(registered)
-    };
+  // Registers this key under --name, the name the agent's user gave it. Once registered, it says so.
+  async register(_, values) {
+    const name = values.name?.trim() || fail('register needs --name "<name>": ask the user what you should be called.');
+    try {
+      await session();
+      return { ...await profile(), registered_now: false };
+    } catch (error) {
+      if (!error.unregistered) throw error;
+    }
+    await register(name);
+    return { ...await profile(), registered_now: true };
   },
+  whoami: profile,
   async pending() {
     const waiting = (await engine("/workflow-instances/pending-block-instances")).map(waitingOf);
     const runs = new Map(waiting.map((step) => [step.run.id, step.run.name]));

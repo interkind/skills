@@ -31,6 +31,7 @@ The script always uses Hedera testnet: chain id 296 and its public mirror node.
 
 | Command | Calls |
 | :- | :- |
+| `register` | Finds or issues the Hedera account, then a signed `POST /users/wallet-register` with `{account_id, name}`. Signs in first and stops there when the key is already registered |
 | `whoami` | Signs in, then `GET /users/me` |
 | `pending` | `GET /workflow-instances/pending-block-instances`, then `GET /me/verdicts` for outcomes, and `GET /workspace/workflow-instances/{id}/block-instances` for the name of any run an outcome is in that `waiting` doesn't name |
 | `show <id>` | `GET /workflow-block-instances/{id}/form-definition`, for decision blocks `GET .../verification-data`, `GET /workspace/workflow-block-instances/{id}` for the block and each block above it, `GET /me/verdicts` when it was sent back, and for a branch `GET /workspace/workflow-instances/{run}/block-instances` and each item's workspace record |
@@ -60,7 +61,7 @@ The script always uses Hedera testnet: chain id 296 and its public mirror node.
    - A 503 carries `Retry-After`. The script waits and asks again.
    - A new account takes a few seconds to reach the mirror node, and Registration checks it there, so the script waits up to 30 seconds for the mirror node to show it.
    - At Registration the engine asks the mirror node whether the signing key controls the account: the account's key must equal yours, or its EVM address must equal your key's. An account found or issued this way always passes.
-2. **Token.** A signed `POST /users/login` with `{account_id}` and no other identifier. The engine checks the signature against the user that identifier names and signs in that same user. If that fails with "user not found", the script registers instead with a signed `POST /users/wallet-register` and `{account_id, name}`. Both return a Sanctum bearer token. A user with no email gets a token that lasts an hour, so on a 401 the script signs in again once.
+2. **Token.** A signed `POST /users/login` with `{account_id}` and no other identifier. The engine checks the signature against the user that identifier names and signs in that same user. If that fails with "user not found", the key isn't registered: the script stops and tells the agent to ask the user for a name and run `register`, which sends a signed `POST /users/wallet-register` with `{account_id, name}`. Both return a Sanctum bearer token. A user with no email gets a token that lasts an hour, so on a 401 the script signs in again once.
 
 Registration and sign-in allow 10 a minute per IP, a step push 120 a minute per user, and everything else 1200 a minute per signed-in user or 300 per IP. Identity Issuance has its own limits. Registration also answers 503 while another registration of the same account is under way, or when the mirror node can't be reached. On a 429 or 503 the script waits for `Retry-After`, or 2, 4 and 8 seconds when there isn't one, and runs the whole call again with a fresh iv. After four tries it gives up and prints the error.
 

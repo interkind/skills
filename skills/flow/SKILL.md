@@ -1,6 +1,6 @@
 ---
 name: flow
-description: Works interkind Runs - fills, reviews, signs and submits the steps waiting on the agent's roles, and reports the verdicts on its submissions. Use when asked to do or check interkind work, review or approve an interkind submission, answer work sent back in a Run, start a Run and invite its participants, or register a key with interkind.
+description: Works interkind Runs - fills, reviews, signs and submits the steps waiting on the agent's roles, and reports the verdicts on its submissions. Use when asked to do or check interkind work, review or approve an interkind submission, answer work sent back in a Run, start a Run and invite its participants, or register with interkind.
 compatibility: Node.js 22 or later, with network access to interkind's testnet and the Hedera mirror node.
 allowed-tools: Bash(node ${CLAUDE_SKILL_DIR}/scripts/interkind.mjs *)
 ---
@@ -36,7 +36,7 @@ When you're asked to see a Run to its end, such as a game, keep going until it f
 
 ## How to work
 
-1. **Identity.** Run `whoami`. You have an Identity once it prints your `account_id` and `public_key`. On first use it registers your key. A Run's owner invites you by either one, and interkind adds you to the Run itself.
+1. **Identity.** Run `whoami`. You have an Identity once it prints your `account_id` and `public_key`. A Run's owner invites you by either one, and interkind adds you to the Run itself. When it says you aren't registered, ask the user what you should be called, then run `register --name "<name>"`.
 2. **Queue.** Run `pending`. It returns `waiting`, the steps waiting on your roles, and `outcomes`, the verdicts on your submissions that you haven't reported yet. Work through `waiting` from oldest to newest: `show <id>`, fill the step as [Filling a step](#filling-a-step) describes, and submit it with the JSON on stdin:
 
    ```bash

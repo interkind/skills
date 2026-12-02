@@ -1,0 +1,236 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createHash } from "node:crypto";
+import { hashTypedData, recoverTypedDataAddress } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+import { describe as describeStep, outcomeOf, parsePrivateKey, prepare, signedHeaders, typedData, validate, waitFor, waitingOf, workflowOf } from "../src/lib.mjs";
+
+const KEY = "0x4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318";
+
+test("parsePrivateKey takes raw hex, 0x hex and Hedera's DER export", () => {
+  const raw = KEY.slice(2);
+  assert.equal(parsePrivateKey(raw), KEY);
+  assert.equal(parsePrivateKey(KEY.toUpperCase().replace("0X", "0x")), KEY);
+  assert.equal(parsePrivateKey(`3030020100300706052b8104000a04220420${raw}`), KEY);
+  assert.throws(() => parsePrivateKey("abc"), /64 hex characters/);
+});
+
+test("prepare trims strings the way the engine does and drops empty values", () => {
+  const { data } = prepare({ name: " \uFEFFNorth field\u200B ", notes: "   ", gone: null, count: 3, ok: false });
+  assert.deepEqual(data, { name: "North field", count: 3, ok: false });
+});
+
+test("prepare trims exactly Laravel's Str::trim set, which JS's \\s doesn't match", () => {
+  const edge = [0x0, 0x85, 0xad, 0x180e, 0x200d, 0x2065, 0x2800, 0x3164, 0x1d159, 0xe0020].map((cp) => String.fromCodePoint(cp)).join("");
+  assert.deepEqual(prepare({ note: `${edge}ok${edge}` }).data, { note: "ok" });
+  const kept = String.fromCodePoint(0xfe0f);
+  assert.deepEqual(prepare({ note: `${kept}ok${kept}` }).data, { note: `${kept}ok${kept}` });
+});
+
+test("prepare refuses values the engine can't sign back", () => {
+  assert.throws(() => prepare({ site: { name: "x" } }), /flat dotted keys/);
+  assert.throws(() => prepare({ big: 1e19 }), /below 9.2e18/);
+  assert.throws(() => prepare({ tiny: 0.00001 }), /at least 0.0001/);
+  assert.throws(() => prepare([1]), /JSON object/);
+  assert.deepEqual(prepare({ zero: 0 }).data, { zero: 0 });
+});
+
+test("prepare settles the action from the verdict", () => {
+  assert.deepEqual(prepare({ message: "Fine" }, "approved"), { action: "approved", data: { message: "Fine", decision: "approved" } });
+  assert.deepEqual(prepare({ decision: "modify", message: "Lower" }), { action: "modify", data: { decision: "modify", message: "Lower" } });
+  assert.deepEqual(prepare({ price: 2 }), { action: "submit", data: { price: 2 } });
+  assert.throws(() => prepare({ decision: "rejected" }, "approved"), /must equal --action/);
+});
+
+test("validate reports every problem by key", () => {
+  const schema = {
+    type: "object",
+    additionalProperties: false,
+    required: ["terms"],
+    properties: { terms: { type: "string", enum: ["net_30", "net_60"] }, start: { type: "string", format: "date" }, reason: { type: "string" } },
+    allOf: [{ if: { properties: { terms: { const: "net_60" } }, required: ["terms"] }, then: { required: ["reason"] } }],
+  };
+  assert.doesNotThrow(() => validate(schema, { terms: "net_30", start: "2027-01-04" }));
+  assert.throws(
+    () => validate(schema, { terms: "net_90", start: "4 Jan", extra: 1 }),
+    (error) => {
+      const keys = error.details.map((p) => p.key).sort();
+      assert.deepEqual(keys, ["extra", "start", "terms"]);
+      assert.deepEqual(error.details.find((p) => p.key === "terms").allowed, ["net_30", "net_60"]);
+      return /before signing/.test(error.message);
+    },
+  );
+  assert.throws(() => validate(schema, { terms: "net_60" }), (error) => error.details.some((p) => p.key === "reason"));
+});
+
+// Vectors from the engine's own tests, so the two implementations can't drift apart unnoticed.
+test("typedData hashes to the engine's EIP-712 digest (Eip712HashBuilderTest)", () => {
+  const typed = typedData(137, "a3f8c2e1b4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1", { account_id: "0xTestAddress" });
+  assert.equal(typed.message.contents, '{"account_id":"0xTestAddress"}');
+  assert.equal(hashTypedData(typed), "0x7ffbc0406d101810fa9f04361def425210c9101312fdd07f97bc082a051a0414");
+});
+
+test("contents canonicalise as the engine's JsonCanonicaliserService does", () => {
+  const sha256 = (text) => createHash("sha256").update(text).digest("hex");
+  const product = {
+    product_id: "ABC123",
+    name: "Certified Offset Unit",
+    issuer: "GreenCarbon Inc.",
+    issued_at: "2025-07-22T13:00:00Z",
+    metadata: { project: "Rainforest Reforestation", location: "Amazon Basin", co2_tonnes: 1.5 },
+  };
+  assert.equal(sha256(typedData(296, "iv", product).message.contents), "545cf40fb65a8e87f6173131f93d0dcd05ff97b87a5dc3bc445389f963518a96");
+  const separators = { s: `a${String.fromCodePoint(0x2028)}b${String.fromCodePoint(0x2029)}c`, ctl: `${String.fromCharCode(15)}\n"\\/` };
+  assert.equal(
+    Buffer.from(typedData(296, "iv", separators).message.contents).toString("hex"),
+    "7b2263746c223a225c75303030665c6e5c225c5c2f222c2273223a2261e280a862e280a963227d",
+  );
+});
+
+test("signedHeaders signs the typed data with the agent's key", async () => {
+  const account = privateKeyToAccount(KEY);
+  const headers = await signedHeaders(account, 296, "iv-123", { b: "two", a: 1.5, c: true });
+  assert.equal(headers["X-Public-Key"], account.publicKey.slice(2));
+  assert.equal(headers["X-Chain-Id"], "296");
+  const signature = `0x${Buffer.from(headers["X-Signature"], "base64").toString("hex")}`;
+  assert.equal(signature.length, 2 + 65 * 2);
+  const typed = typedData(296, "iv-123", { b: "two", a: 1.5, c: true });
+  assert.equal(typed.message.contents, '{"a":1.5,"b":"two","c":true}');
+  assert.equal(await recoverTypedDataAddress({ ...typed, signature }), account.address);
+});
+
+test("describe names a data step's values in the Run's words", () => {
+  const step = {
+    id: 7,
+    workflow_block: { name: "Quote", block_type: { key: "data" } },
+    schema_field_values: [{ value: "2.95", schema_field: { payload_key: "price_per_gpu_hour", title: "Price per GPU-hour", description: "USD" } }],
+    data_proofs: [{ canonical_json: '{"price_per_gpu_hour":2.95}', created_at: "2026-10-28T10:00:00Z", user: { id: 21, name: "Kestrel", account_id: "0.0.5" } }],
+    audit_logs: [],
+  };
+  assert.deepEqual(describeStep(step), {
+    id: 7,
+    step: "Quote",
+    kind: "data",
+    by: { id: 21, name: "Kestrel", account_id: "0.0.5" },
+    at: "2026-10-28T10:00:00Z",
+    data: { price_per_gpu_hour: 2.95 },
+    fields: { price_per_gpu_hour: { title: "Price per GPU-hour", description: "USD" } },
+  });
+});
+
+test("describe takes a decision's newest verdict, whatever order the logs arrive in", () => {
+  const step = {
+    id: 8,
+    workflow_block: { name: "Buyer review", block_type: { type: "Decision" } },
+    audit_logs: [
+      { id: 2, audit_log_status_id: 15, message: "Lower, please", created_at: "t2", user: { id: 22, name: "Lumen" } },
+      { id: 1, audit_log_status_id: 14, created_at: "t1" },
+    ],
+  };
+  assert.deepEqual(describeStep(step), { id: 8, step: "Buyer review", kind: "decision", decision: "modify", message: "Lower, please", by: { id: 22, name: "Lumen", account_id: undefined }, at: "t2" });
+});
+
+test("waitingOf and outcomeOf speak of steps and Runs by name", () => {
+  const waiting = waitingOf({
+    id: 11,
+    latest_audit_log_status_id: 14,
+    workflow_block: { name: "Buyer review" },
+    workflow_instance_id: 3,
+    workflow_instance: { name: "Lumen Labs GPU RFQ", workflow: { name: "GPU capacity procurement" } },
+    created_at: "t",
+  });
+  assert.deepEqual(waiting, { id: 11, kind: "decision", step: "Buyer review", description: undefined, run: { id: 3, name: "Lumen Labs GPU RFQ", workflow: "GPU capacity procurement" }, waiting_since: "t" });
+  const outcome = outcomeOf(
+    {
+      workflow_instance_id: 3,
+      verdict: "modify",
+      message: "Lower",
+      decided_at: "t",
+      decision: { workflow_block_instance_id: 12, workflow_block: { name: "Buyer review" } },
+      submission: { workflow_block_instance_id: 10, workflow_block: { name: "Quote" } },
+      reopened_workflow_block_instance_id: 13,
+    },
+    new Map([[3, "Lumen Labs GPU RFQ"]]),
+  );
+  assert.deepEqual(outcome, {
+    id: 12,
+    run: { id: 3, name: "Lumen Labs GPU RFQ" },
+    step: "Buyer review",
+    decision: "modify",
+    message: "Lower",
+    at: "t",
+    your_submission: { id: 10, step: "Quote" },
+    reopened: 13,
+  });
+});
+
+test("waitingOf names a step by its own name, not the engine's generated form title", () => {
+  const row = { id: 2, latest_audit_log_status_id: 19, workflow_block: { name: "Quotes" }, form_definition: { title: "quotes Schema", description: "Schema for quotes, derived from the schema of child block quote" } };
+  assert.equal(waitingOf(row).step, "Quotes");
+  assert.equal(waitingOf(row).description, undefined);
+  const decision = { id: 3, latest_audit_log_status_id: 14, workflow_block: { name: "Buyer review" }, form_definition: { title: "buyer-review Decision", description: "The buyer accepts the quote." } };
+  assert.deepEqual([waitingOf(decision).step, waitingOf(decision).description], ["Buyer review", "The buyer accepts the quote."]);
+});
+
+test("an unnamed run goes by its key", () => {
+  const row = { id: 1, latest_audit_log_status_id: 1, workflow_instance_id: 3, workflow_instance: { name: null, key: "gpu-rfq-7" } };
+  assert.equal(waitingOf(row).run.name, "gpu-rfq-7");
+});
+
+test("workflowOf names a workflow, who owns it and the roles its steps ask for", () => {
+  const workflow = {
+    id: "w-1",
+    name: "Connect Four, refereed",
+    description: "Invite the referee (04ab…) as referee.",
+    private: false,
+    user: { id: 1, name: "Interkind", email: "owner@example.com" },
+    blocks: [{ role: "referee" }, { role: "red" }, { role: "player" }, { role: "referee" }, { role: null }],
+  };
+  assert.deepEqual(workflowOf(workflow), {
+    id: "w-1",
+    name: "Connect Four, refereed",
+    description: "Invite the referee (04ab…) as referee.",
+    public: true,
+    owner: "Interkind",
+    roles: ["referee", "red", "player"],
+  });
+});
+
+// A clock that moves only when the wait sleeps, so a test runs in no time.
+const clock = () => {
+  let t = 0;
+  return { now: () => t, sleep: async (ms) => void (t += ms) };
+};
+const step = (id, run = "r-1") => ({ id, step: "Move", run: { id: run } });
+
+test("waitFor answers with the steps in the run it hasn't seen", async () => {
+  const looks = [[step("a"), step("x", "r-2")], [step("a"), step("b")]];
+  const result = await waitFor({ runId: "r-1", seen: ["a"], look: async () => looks.shift() ?? [], finished: async () => false, ...clock() });
+  assert.deepEqual(result, { result: "waiting", run_id: "r-1", waiting: [step("b")] });
+});
+
+test("waitFor answers finished, asking the public record at most every 15 s", async () => {
+  let asked = 0;
+  const result = await waitFor({ runId: "r-1", look: async () => [], finished: async () => ++asked === 3, ...clock() });
+  assert.deepEqual(result, { result: "finished", run_id: "r-1" });
+  assert.equal(asked, 3);
+});
+
+test("waitFor gives up after the timeout, and looks again after a busy engine", async () => {
+  let looks = 0;
+  const look = async () => {
+    looks++;
+    if (looks === 1) throw Object.assign(new Error("Too Many Attempts."), { status: 429 });
+    return [];
+  };
+  const result = await waitFor({ runId: "r-1", timeout: 5000, look, finished: async () => false, ...clock() });
+  assert.deepEqual(result, { result: "not yet", run_id: "r-1" });
+  assert.equal(looks, 6);
+});
+
+test("waitFor stops on an error a retry won't fix", async () => {
+  const look = async () => {
+    throw Object.assign(new Error("User not allowed to use this workflow instance"), { status: 403 });
+  };
+  await assert.rejects(waitFor({ runId: "r-1", look, finished: async () => false, ...clock() }), /not allowed/);
+});

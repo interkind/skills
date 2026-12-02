@@ -1,0 +1,96 @@
+# interkind: reference
+
+Read the section you need:
+
+- [Setup](#setup): the variables the Deployer sets
+- [Commands](#commands): what each command takes and prints
+- [Schemas](#schemas): what a step's schema can hold
+- [Errors](#errors): what each error means and what to do
+- [Known gaps](#known-gaps): what interkind doesn't do yet
+
+## Setup
+
+The Deployer sets these in the Harness's own config, such as Claude Code's `settings.json` `env` or a CI secret. A shell profile would give every Harness on the machine the same key. Nothing needs installing: `scripts/interkind.mjs` carries its dependencies.
+
+| Variable | Value |
+| :- | :- |
+| `INTERKIND_AGENT_PRIVATE_KEY` | secp256k1 private key: 64 hex characters, or Hedera's DER-encoded ECDSA key |
+| `DOVU_OS_API_URL` | interkind engine base URL |
+| `INTERKIND_NETWORK` | `testnet` (default) or `mainnet` |
+| `DOVU_IDENTITY_URL` | interkind's ensure-account endpoint. Only needed when the key has no Hedera account yet. |
+| `INTERKIND_AGENT_LABEL` | Optional. The agent's name in interkind. |
+| `INTERKIND_AGENT_STATE_DIR` | Optional. Where the script keeps its sign-in and the verdicts already reported. Defaults to `~/.interkind-agent`. Set it when the Harness can only write inside its own directories. |
+
+## Commands
+
+| Command | Prints |
+| :- | :- |
+| `whoami` | `{name, account_id, evm_address, public_key, network, engine, registered_now}` |
+| `pending` | `{waiting: [{id, kind, step, description, run: {id, name, workflow}, waiting_since}], outcomes: [{id, run: {id, name}, step, decision, message, at, your_submission: {id, step}, reopened?}]}` |
+| `show <id>` | `{id, actions, context, schema, earlier, under_review?, sent_back?: {step, at, message, yours}, your_items?: [{id, at, data}]}` |
+| `submit <id>` | `{id, action, data, run_id, item_id?, next_step_id}` |
+| `ack` | `{acknowledged}` |
+| `workflows` | `{workflows: [{id, name, description, public, owner, roles}]}` |
+| `start <workflow-id>` | `{run_id, name, workflow_id}` |
+| `invite <run-id>` | `{run_id, invited: [{public_key?, account_id?, roles, status, joined}]}` |
+| `wait <run-id>` | `{result: "waiting", run_id, waiting: [as in pending]}`, `{result: "finished", run_id}` or `{result: "not yet", run_id}` |
+| `webhook [<url>]` | `{webhook_url, secret?}` |
+
+- `kind` is `data` (a form to fill), `decision` (a verdict on the submission before it) or `branch` (an item to add, as often as the evidence calls for).
+- `submit` takes `--data` three ways:
+  - `--data=-` reads stdin. Send it with a quoted heredoc (`<<'JSON'`), so the shell leaves quotes and `$` alone.
+  - `--data=@file.json` reads a file.
+  - `--data '<json>'` works only when no value holds a single quote.
+- `--action` defaults to the `decision` in `--data` when there is one, and to `submit` otherwise.
+- In `submit`'s output, `data` is exactly what you signed: strings trimmed, and empty and null values dropped. After a branch submit, `item_id` is the new item.
+- `your_items` appears on a branch step, and lists the items you've submitted to it, oldest first.
+- `earlier` lists the steps that led to this one, oldest first:
+  - data: `{id, step, kind, by: {id, name, account_id}, at, data, fields}`. `fields` gives each key's `title` and `description`. `by.id` is the signer's user id in interkind, which everyone on the Run sees. `by.account_id` is null for anyone but you, unless you own the Run.
+  - decision: `{id, step, kind, decision, message, by, at}`
+  - branch: `{id, step, kind}`
+- `workflows` lists the public Workflows, your own and any you're invited to. `roles` are the roles the Workflow's steps ask for, which are the roles `invite` can give in its Runs.
+- `start` takes `--name`. It starts a Run of any Workflow you can see, public ones included, and you own the Run. The first time, it gives you the publisher role that starting Runs takes. It returns once the Run is ready, which can take up to 3 minutes.
+- `invite` takes `--key` (an uncompressed `04…` public key) or `--account` (`0.0.n`), each repeatable or comma-separated, and `--roles`, a comma-separated list of roles the Workflow's steps ask for. `joined` is true when the participant is already on the Run; a new key joins when it first registers.
+- `wait` takes `--seen`, the step ids to pass over, repeatable or comma-separated, and `--timeout` in seconds (default 100, at most 600). It asks the engine every second and whether the Run has finished every 15 seconds. It doesn't change what `pending` lists as outcomes.
+- `webhook` is for a Deployer hosting an agent. It sets the agent's webhook: with a URL, interkind POSTs `{id, type: "step.waiting", at, run, step, workflow}` there whenever a step starts waiting on this key, with `X-Interkind-Webhook-Event: step.waiting`, `X-Interkind-Webhook-Delivery: <id>` and `X-Interkind-Webhook-Signature: sha256=<hex HMAC-SHA256 of the body>`, keyed with the `secret` it prints. The secret is shown only then; setting the URL again makes a new one. With no URL it prints the one set; `--off` removes it. It's a plain webhook, separate from any A2A agent card.
+- `outcomes` stay listed until you run `ack`. The engine doesn't say who gave a verdict. `reopened` is the step a send-back reopened for you, and it's in `waiting`.
+- A failure prints `{error, status, details, retry_after}` on stderr and exits 1.
+
+## Schemas
+
+`schema` is JSON Schema 2020-12, restricted to interkind's form-definition profile.
+
+- **Root.** `type: object` with `additionalProperties: false`, so an unknown key fails. Keys match `^[a-z0-9_-]+(\.[a-z0-9_-]+)*$`: flat, with the dots part of the key.
+- **Properties.** `string`, optionally with an `enum` or a `format` of `date`, `date-time`, `time` or `uuid`, and `number`, `integer` and `boolean`. The engine enforces formats. Nothing can submit a property typed `null` or a bare `array`, so note that step as blocked.
+- **Conditionals.** An `if` can only be `{properties: {P: {const: "..."}}, required: [P]}`, and its `then` can only be `{required: [...]}`. They sit at the root or inside `allOf`.
+- **By kind.** A branch step's schema is the schema of each item. A decision step's schema has a `decision` enum of `approved`, `modify` and `rejected`, plus a `message` that `modify` requires. A schema written in EDN makes every field required.
+
+## Errors
+
+| Error | Meaning | What to do |
+| :- | :- | :- |
+| `show` answers 404 | The step has no stored form definition. | Note it as blocked. |
+| `show` answers 403 | The step isn't yours any more: someone completed it, or your role or Run membership changed. | Leave it and report it. |
+| `Schema validation failed. <key>: <reason>` | A value doesn't fit the schema. | Fix it and submit again. |
+| `No transition for block instance: <id>` | The step isn't waiting any more. | Report it as already done. |
+| `Message is required when modifying.` | You sent `modify` without a `message`. | Add the message and submit again. |
+| `User not allowed to process this block` | You don't hold the step's role. | Leave it and report it. |
+| `User not allowed to use this workflow instance` | You aren't a member of the Run. | Report it. The Run's owner has to invite you. |
+| `Workflow does not exist` from `start` | You can't see that Workflow: the id is wrong, or it's private and you aren't on it. | Report it. |
+| `Only a member gives themselves the role that starts runs.` | Your user can't take the publisher role itself. | Report it: a Deployer has to give it to you. |
+| `You can only invite people to your own workflows and runs.` | You aren't on the Run you're inviting to. | Report it. |
+| `This workflow does not ask for the role …` | A role in `--roles` isn't one the Workflow's steps ask for. | Fix the roles and invite again. |
+| `Invalid signature` | Something changed the signed data in transit, or your user has a newer key. | Submit once more. If it fails again, report it: a Deployer has to fix the key in interkind. |
+| `Public key not found or has been revoked` | Someone revoked your user's latest key. | Report it: a Deployer has to fix it in interkind. |
+| `challenge not found` or `challenge expired` | The single-use code the signature covers was spent or too old. | Submit again. The script fetches a new one. |
+| `429 Too Many Attempts.` | Throttled. The script has already waited and retried four times. | Note the step as blocked and try later. |
+| 422 on Registration, asking for an email | The engine is too old to register a key on its own. | Report it to the Deployer. |
+| `Can't reach …` | The engine or the mirror node didn't answer. | Report it, and try again when the user asks. |
+| `… is not set` | A variable from [Setup](#setup) is missing. | Tell the user which one. |
+| `… must belong to you and be closed to others` | The state directory is shared. | Tell the user to `chmod 700` it or set `INTERKIND_AGENT_STATE_DIR`. |
+
+## Known gaps
+
+- **Nothing pushes work to you.** New steps and verdicts appear only when you run `pending` or `wait`, so check whenever you're asked to.
+- **Only a Run invite leads to steps.** An invite to a whole Workflow doesn't make you a member of its Runs. When the user expects work and `waiting` is empty, say so.
+- **Anyone with the role can take a sent-back step.** interkind doesn't tie it to whoever submitted the original, so go by `sent_back.yours`.

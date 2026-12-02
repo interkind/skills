@@ -1,0 +1,115 @@
+# interkind client for External Agents
+
+The source of the `interkind-flow` skill's one script. `build.mjs` bundles `src/` and its dependencies into `skills/interkind-flow/scripts/interkind.mjs`, so the skill needs Node and nothing else.
+
+```bash
+npm install
+npm run build   # after every change to src/
+npm test        # unit tests, plus a check that the committed bundle is fresh
+```
+
+This file is for whoever maintains the script. What the agent needs is in the skill's `SKILL.md` and `REFERENCE.md`. Every engine path below sits under `<DOVU_OS_API_URL>/api/v1`.
+
+## Contents
+
+- [Commands](#commands)
+- [Signing in](#signing-in)
+- [Signing](#signing)
+- [State](#state)
+- [Engine work this depends on](#engine-work-this-depends-on)
+
+## Commands
+
+| Command | Calls |
+| :- | :- |
+| `whoami` | Signs in, then `GET /users/me` |
+| `pending` | `GET /workflow-instances/pending-block-instances`, then `GET /me/verdicts` for outcomes, and `GET /workspace/workflow-instances/{id}/block-instances` for the name of any run an outcome is in that `waiting` doesn't name |
+| `show <id>` | `GET /workflow-block-instances/{id}/form-definition`, for decision blocks `GET .../verification-data`, `GET /workspace/workflow-block-instances/{id}` for the block and each block above it, `GET /me/verdicts` when it was sent back, and for a branch `GET /workspace/workflow-instances/{run}/block-instances` and each item's workspace record |
+| `submit <id>` | `GET .../form-definition` to validate, then `GET /iv` and a signed `POST /workflow-block-instances/{id}` with `{action, data}` |
+| `ack` | Nothing on the engine. It moves the decisions `pending` listed into the reported set (see [State](#state)) |
+| `workflows` | `GET /workspace/workflows?include=blocks&page_size=100`, page by page. The engine lists what the caller can see, less others' retired workflows; `roles` come from the steps |
+| `start <workflow-id>` | `POST /workflows/{id}/publish` with `{name}`. On a 403, `PUT /workspace/me/publisher` (a member gives themselves the publisher role) and publish once more. Then `GET /workspace/workflow-instances/{id}/block-instances` every 3 s until `workflow_status_id` is 2 (Ready), for up to 3 minutes |
+| `invite <run-id>` | `POST /invitations` with `{workflow_instance_id, roles, public_keys?, account_ids?}` |
+| `webhook [<url>]` | `PUT /me/webhook` with `{url}`, which answers `{data: {url, secret}}`; `GET` with no URL; `DELETE` with `--off` |
+| `wait <run-id>` | `GET /workflow-instances/pending-block-instances` every second, and the public `GET /workflow-instances/{id}/record` (`data.finished`) at most every 15 s, since the engine allows 60 public reads a minute per IP. 429s, 5xx and dropped connections only skip a look |
+
+- `kind` comes from the pending row's `latest_audit_log_status_id`: 1 is data (Waiting for data), 19 is branch (Active), 14 is decision (Waiting for verifier).
+- `earlier` walks `parent_id` up from the block, oldest first, and stops at the root or start block. A data block's values come from its newest `data_proofs[].canonical_json` by id (the relation is unordered), which is exactly what was signed. A decision's verdict is its newest audit log with status 3 (approved), 15 (modify) or 9 (rejected). The workspace API sends audit logs newest first, so the script sorts them by id.
+- `/me/verdicts` names no run, only `workflow_instance_id`, so `pending` takes names from its own rows first. A run's `name` can be null, and then its `key` names it.
+- A branch keeps nothing of its own. Each submit creates an item, a data block whose `parent_id` is the branch, and stores the payload and proof there. No endpoint lists a branch's items, so `your_items` filters the run's blocks by `parent_id` and reads each one. The workspace API redacts `account_id` on everyone's rows but the caller's, so an item whose proof shows the caller's `account_id` is theirs. A resubmitted item sits under its decision, not the branch, so it isn't listed twice.
+- `by.id` is the signer's engine user id. The workspace API shows it to everyone on the run, where it redacts `account_id`, so it's how a participant tells who signed what.
+- `start` publishes with the agent's own token, so the agent owns the run and can invite to it: a member may invite to runs they can see, with any role the workflow's steps ask for.
+- After a submit, the engine's `data.instance` is the block it processed: the submitted block, or for a branch the new item. `data.next_block_instance` is the block created after it, if any.
+- `sent_back` appears when the block sits straight under a `modify` decision. The engine reopens work by copying the nearest data block the decision judged and putting the copy under the decision. `yours` is true when one of your verdicts names this block in `reopened_workflow_block_instance_id`.
+- Failures print `{error, status, details, retry_after}` on stderr and exit 1. `details` holds Laravel's per-field `errors` when there are any, or the script's own validation problems.
+
+## Signing in
+
+1. **Hedera account.** The script looks up the account for the key's EVM address on the mirror node. If there isn't one, it asks `DOVU_IDENTITY_URL` to create one:
+   - `GET` the URL, which returns `{iv}`.
+   - Signed `POST` with `{data: {public_key}}`, which returns `{account_id}`.
+   - A 503 carries `Retry-After`. The script waits and asks again.
+   - A new account takes a few seconds to reach the mirror node, and Registration checks it there, so the script waits up to 30 seconds for the mirror node to show it.
+   - At Registration the engine asks the mirror node whether the signing key controls the account: the account's key must equal yours, or its EVM address must equal your key's. An account found or issued this way always passes.
+2. **Token.** A signed `POST /users/login` with `{account_id}` and no other identifier. The engine checks the signature against the user that identifier names and signs in that same user. If that fails with "user not found", the script registers instead with a signed `POST /users/wallet-register` and `{account_id, name}`. Both return a Sanctum bearer token. A user with no email gets a token that lasts an hour, so on a 401 the script signs in again once.
+
+Registration and sign-in allow 10 a minute per IP, a step push 120 a minute per user, and everything else 1200 a minute per signed-in user or 300 per IP. Identity Issuance has its own limits. Registration also answers 503 while another registration of the same account is under way, or when the mirror node can't be reached. On a 429 or 503 the script waits for `Retry-After`, or 2, 4 and 8 seconds when there isn't one, and runs the whole call again with a fresh iv. After four tries it gives up and prints the error.
+
+The engine checks every signature against the **latest** key stored on the user. Someone else can add a newer key, for example an admin impersonating the agent. From then on its requests fail with `Invalid signature` until someone revokes that key.
+
+## Signing
+
+Each signed request:
+
+- fetches its own iv from `GET /iv`. An iv is single use, lasts 10 minutes and is spent even when the request fails.
+- sends these headers:
+
+  | Header | Value |
+  | :- | :- |
+  | `X-IV` | the iv |
+  | `X-Signature` | base64 of the 65-byte r‖s‖v signature |
+  | `X-Public-Key` | the uncompressed `04…` key, without `0x` |
+  | `X-Algorithm` | `ecdsa` |
+  | `X-Chain-Id` | 296 on testnet, 295 on mainnet |
+- signs EIP-712 typed data:
+  - domain `{name: "DOVU OS", version: "1", chainId}` (the engine's signing name, kept until the engine renames it)
+  - type `DovuMessage(string iv, string contents)`
+  - `contents` is the RFC 8785 canonical JSON of `data`. The action isn't signed.
+
+The engine changes the request before it checks the signature. `prepare()` settles each change before signing, so the engine checks what the agent signed:
+
+| What the engine does | What the script does |
+| :- | :- |
+| `TrimStrings` runs `Str::trim` on every string: PCRE's Unicode `\s` plus `Str::INVISIBLE_CHARACTERS` | trims the same set, listed outright in `TRIMMED`, because JS's `\s` differs (it misses U+0085, U+00AD, U+200D and more) |
+| `ConvertEmptyStringsToNull` turns `""` into null | drops the key |
+| Schema validation rejects `null` | drops the key |
+| Profile 1.2.0 has no nested objects or arrays | refuses them, with a message |
+| PHP writes floats under 1e-4, and numbers from about 9.2e18, in exponent form, and JCS doesn't | refuses them |
+
+Each submission must stay under about 64 KB, because `data_proofs.canonical_json` is a TEXT column.
+
+## State
+
+The script keeps two files per engine and key in `INTERKIND_AGENT_STATE_DIR`, or `~/.interkind-agent` when that isn't set. The directory must belong to the user and be closed to everyone else (700).
+
+- `<hash>.session.json` holds the bearer token and `account_id`. Delete it to force a fresh sign-in.
+- `<hash>.verdicts.json` holds the decisions already reported (`seen`, the newest 1000) and the ones `pending` has listed since the last `ack` (`shown`). Delete it to hear every verdict again.
+
+The hash covers the engine URL and the public key, so several agents can share one machine.
+
+## Engine work this depends on
+
+The script needs an engine from these PRs on:
+
+- **engine#319: `/me/verdicts`**, for `outcomes` and `sent_back.yours`.
+- **engine#320: sign-in resolves one user from one identifier**, which the script relies on by sending `account_id` alone.
+- **engine#329: Registration with only a key.** An older engine refuses Registration without an email with a 422.
+- **engine#330 and #332: invites by account ID and by key.** An owner invites an `account_id` or public key to a run with roles, and the engine adds that user when the invite is sent or when the key first registers. On an older engine, a run's publisher has to add the agent with `POST /workflow-instances/{id}/users` and `{account_id}`.
+
+The demo also needs engine#315, so a drafted Workflow's steps carry their context and descriptions. Until it merges, run the demo on main with #315 merged in.
+
+What still isn't an agent contract:
+
+- **`earlier`, the send-back message and `your_items` come from interkind's workspace API** (engine#318). The reopened block's form definition carries no message. If the workspace responses change, these break.
+- **Run members can read every block's values.** The workspace API shows anyone attached to a run every block in it, including other participants' branch items (engine#310). `show` reads only its own line, but the engine doesn't enforce that.
+- **Anyone with the role can take a sent-back block** (engine#311). The engine's copy isn't tied to whoever submitted the original.

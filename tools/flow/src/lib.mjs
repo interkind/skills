@@ -3,9 +3,14 @@ import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import canonicalize from "canonicalize";
 
-export const NETWORKS = {
-  testnet: { chainId: 296, mirror: "https://testnet.mirrornode.hedera.com" },
-  mainnet: { chainId: 295, mirror: "https://mainnet-public.mirrornode.hedera.com" },
+// interkind's public testnet. A maintainer points the client at another engine with INTERKIND_ENGINE_URL
+// and INTERKIND_IDENTITY_URL; agents never set them.
+export const TESTNET = {
+  network: "testnet",
+  engine: "https://test-os.dovu.earth",
+  identity: "https://sandbox-sign.interkind.ai/api/ensure-account",
+  chainId: 296,
+  mirror: "https://testnet.mirrornode.hedera.com",
 };
 // What a pending block asks of you, by the status the pending list returns it in.
 export const KINDS = { 1: "data", 19: "branch", 14: "decision" };

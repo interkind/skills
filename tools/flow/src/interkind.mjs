@@ -18,7 +18,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { privateKeyToAccount } from "viem/accounts";
-import { ApiError, DECISIONS, NETWORKS, describe, fail, kindOf, outcomeOf, parsePrivateKey, prepare, runName, signedHeaders, validate, waitFor, waitingOf, workflowOf } from "./lib.mjs";
+import { ApiError, DECISIONS, TESTNET, describe, fail, kindOf, outcomeOf, parsePrivateKey, prepare, runName, signedHeaders, validate, waitFor, waitingOf, workflowOf } from "./lib.mjs";
 
 const MAX_TRIES = 4;
 // Statuses that mean "try the same call again": throttled, or the engine can't tell yet.
@@ -28,21 +28,20 @@ let cfg;
 
 function configure() {
   const env = (name, fallback) => process.env[name]?.trim() || fallback || fail(`${name} is not set. The skill's REFERENCE.md lists the variables under Setup.`);
-  const networkName = env("INTERKIND_NETWORK", "testnet");
-  const network = NETWORKS[networkName] ?? fail(`INTERKIND_NETWORK must be testnet or mainnet, not ${networkName}.`);
-  const api = `${env("DOVU_OS_API_URL").replace(/\/+$/, "")}/api/v1`;
+  const api = `${env("INTERKIND_ENGINE_URL", TESTNET.engine).replace(/\/+$/, "")}/api/v1`;
   const account = privateKeyToAccount(parsePrivateKey(env("INTERKIND_AGENT_PRIVATE_KEY")));
   const publicKey = account.publicKey.slice(2);
   const stateId = createHash("sha256").update(`${api}\n${publicKey}`).digest("hex").slice(0, 32);
   const stateDir = process.env.INTERKIND_AGENT_STATE_DIR?.trim() || join(homedir(), ".interkind");
   return {
     api,
-    networkName,
-    ...network,
+    networkName: TESTNET.network,
+    chainId: TESTNET.chainId,
+    mirror: TESTNET.mirror,
     account,
     publicKey,
     label: process.env.INTERKIND_AGENT_LABEL?.trim() || `agent-${account.address.slice(2, 8).toLowerCase()}`,
-    identityUrl: process.env.DOVU_IDENTITY_URL?.trim(),
+    identityUrl: env("INTERKIND_IDENTITY_URL", TESTNET.identity),
     stateDir,
     // The token can be thrown away; the verdicts already reported can't, so they live apart.
     sessionFile: join(stateDir, `${stateId}.session.json`),
@@ -100,7 +99,6 @@ async function hederaAccount() {
   const res = await fetch(`${cfg.mirror}/api/v1/accounts/${cfg.account.address}`, { headers: { Accept: "application/json" } });
   if (res.ok) return (await res.json()).account;
   if (res.status !== 404) throw new ApiError(res.status, `Mirror node lookup failed: ${res.statusText}`);
-  if (!cfg.identityUrl) fail(`No Hedera account for ${cfg.account.address} on ${cfg.networkName}. Set DOVU_IDENTITY_URL so one can be issued.`);
   const { account_id } = await signedPost(cfg.identityUrl, { public_key: cfg.publicKey }, cfg.identityUrl);
   await untilMirrorKnows(account_id);
   return account_id;

@@ -12791,9 +12791,12 @@ function privateKeyToAccount(privateKey, options = {}) {
 var import__ = __toESM(require__(), 1);
 var import_ajv_formats = __toESM(require_dist(), 1);
 var import_canonicalize = __toESM(require_canonicalize(), 1);
-var NETWORKS = {
-  testnet: { chainId: 296, mirror: "https://testnet.mirrornode.hedera.com" },
-  mainnet: { chainId: 295, mirror: "https://mainnet-public.mirrornode.hedera.com" }
+var TESTNET = {
+  network: "testnet",
+  engine: "https://test-os.dovu.earth",
+  identity: "https://sandbox-sign.interkind.ai/api/ensure-account",
+  chainId: 296,
+  mirror: "https://testnet.mirrornode.hedera.com"
 };
 var KINDS = { 1: "data", 19: "branch", 14: "decision" };
 var DECISIONS = ["approved", "modify", "rejected"];
@@ -12939,9 +12942,7 @@ var RETRYABLE = [429, 503];
 var cfg;
 function configure() {
   const env = (name, fallback) => process.env[name]?.trim() || fallback || fail(`${name} is not set. The skill's REFERENCE.md lists the variables under Setup.`);
-  const networkName = env("INTERKIND_NETWORK", "testnet");
-  const network = NETWORKS[networkName] ?? fail(`INTERKIND_NETWORK must be testnet or mainnet, not ${networkName}.`);
-  const api = `${env("DOVU_OS_API_URL").replace(/\/+$/, "")}/api/v1`;
+  const api = `${env("INTERKIND_ENGINE_URL", TESTNET.engine).replace(/\/+$/, "")}/api/v1`;
   const account = privateKeyToAccount(parsePrivateKey(env("INTERKIND_AGENT_PRIVATE_KEY")));
   const publicKey = account.publicKey.slice(2);
   const stateId = createHash("sha256").update(`${api}
@@ -12949,12 +12950,13 @@ ${publicKey}`).digest("hex").slice(0, 32);
   const stateDir = process.env.INTERKIND_AGENT_STATE_DIR?.trim() || join(homedir(), ".interkind");
   return {
     api,
-    networkName,
-    ...network,
+    networkName: TESTNET.network,
+    chainId: TESTNET.chainId,
+    mirror: TESTNET.mirror,
     account,
     publicKey,
     label: process.env.INTERKIND_AGENT_LABEL?.trim() || `agent-${account.address.slice(2, 8).toLowerCase()}`,
-    identityUrl: process.env.DOVU_IDENTITY_URL?.trim(),
+    identityUrl: env("INTERKIND_IDENTITY_URL", TESTNET.identity),
     stateDir,
     // The token can be thrown away; the verdicts already reported can't, so they live apart.
     sessionFile: join(stateDir, `${stateId}.session.json`),
@@ -13002,7 +13004,6 @@ async function hederaAccount() {
   const res = await fetch(`${cfg.mirror}/api/v1/accounts/${cfg.account.address}`, { headers: { Accept: "application/json" } });
   if (res.ok) return (await res.json()).account;
   if (res.status !== 404) throw new ApiError(res.status, `Mirror node lookup failed: ${res.statusText}`);
-  if (!cfg.identityUrl) fail(`No Hedera account for ${cfg.account.address} on ${cfg.networkName}. Set DOVU_IDENTITY_URL so one can be issued.`);
   const { account_id } = await signedPost(cfg.identityUrl, { public_key: cfg.publicKey }, cfg.identityUrl);
   await untilMirrorKnows(account_id);
   return account_id;

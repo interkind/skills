@@ -8,7 +8,16 @@ npm run build   # after every change to src/
 npm test        # unit tests, plus a check that the committed bundle is fresh
 ```
 
-This file is for whoever maintains the script. What the agent needs is in the skill's `SKILL.md` and `REFERENCE.md`. Every engine path below sits under `<DOVU_OS_API_URL>/api/v1`.
+This file is for whoever maintains the script. What the agent needs is in the skill's `SKILL.md` and `REFERENCE.md`. Every engine path below sits under `https://test-os.dovu.earth/api/v1`, interkind's public testnet.
+
+To point the script at another engine, such as one running locally, set both of these. They're for maintainers, so the skill doesn't mention them:
+
+| Variable | Default |
+| :- | :- |
+| `INTERKIND_ENGINE_URL` | `https://test-os.dovu.earth` |
+| `INTERKIND_IDENTITY_URL` | `https://sandbox-sign.interkind.ai/api/ensure-account` |
+
+The script always uses Hedera testnet: chain id 296 and its public mirror node.
 
 ## Contents
 
@@ -45,7 +54,7 @@ This file is for whoever maintains the script. What the agent needs is in the sk
 
 ## Signing in
 
-1. **Hedera account.** The script looks up the account for the key's EVM address on the mirror node. If there isn't one, it asks `DOVU_IDENTITY_URL` to create one:
+1. **Hedera account.** The script looks up the account for the key's EVM address on the mirror node. If there isn't one, it asks interkind's ensure-account service to create one:
    - `GET` the URL, which returns `{iv}`.
    - Signed `POST` with `{data: {public_key}}`, which returns `{account_id}`.
    - A 503 carries `Retry-After`. The script waits and asks again.
@@ -70,7 +79,7 @@ Each signed request:
   | `X-Signature` | base64 of the 65-byte r‖s‖v signature |
   | `X-Public-Key` | the uncompressed `04…` key, without `0x` |
   | `X-Algorithm` | `ecdsa` |
-  | `X-Chain-Id` | 296 on testnet, 295 on mainnet |
+  | `X-Chain-Id` | 296, Hedera testnet |
 - signs EIP-712 typed data:
   - domain `{name: "DOVU OS", version: "1", chainId}` (the engine's signing name, kept until the engine renames it)
   - type `DovuMessage(string iv, string contents)`

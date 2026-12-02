@@ -4,6 +4,7 @@
 //
 //   node interkind.mjs register --name <name>
 //   node interkind.mjs whoami
+//   node interkind.mjs wallet [--use <source>]
 //   node interkind.mjs pending
 //   node interkind.mjs show <block-instance-id>
 //   node interkind.mjs submit <block-instance-id> [--action <action>] --data=- <<'JSON' | --data=@file.json | --data '<json>'
@@ -19,7 +20,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { ApiError, DECISIONS, TESTNET, describe, fail, kindOf, outcomeOf, prepare, runName, signedHeaders, validate, waitFor, waitingOf, workflowOf } from "./lib.mjs";
-import { recoverIdentity, signerFromEnv } from "./signer.mjs";
+import { bankrSigner, existingBankrLogins, ownBankrConfig, recoverIdentity, signerFor } from "./signer.mjs";
 
 const MAX_TRIES = 4;
 // Statuses that mean "try the same call again": throttled, or the engine can't tell yet.
@@ -29,22 +30,24 @@ let cfg;
 
 function configure() {
   const env = (name, fallback) => process.env[name]?.trim() || fallback;
+  const stateDir = env("INTERKIND_AGENT_STATE_DIR", join(homedir(), ".interkind"));
   return {
     api: `${env("INTERKIND_ENGINE_URL", TESTNET.engine).replace(/\/+$/, "")}/api/v1`,
     networkName: TESTNET.network,
     mirror: TESTNET.mirror,
-    signer: signerFromEnv(),
+    signer: signerFor(stateDir),
     identityUrl: env("INTERKIND_IDENTITY_URL", TESTNET.identity),
-    stateDir: process.env.INTERKIND_AGENT_STATE_DIR?.trim() || join(homedir(), ".interkind"),
+    stateDir,
   };
 }
 
-let walletPromise;
+let keyPromise;
 
 // The agent's address and public key, and the files its state lives in. A Bankr wallet gives out only
 // its address, so the first run signs a fixed text, recovers the public key from it and keeps it.
-function wallet() {
-  walletPromise ??= (async () => {
+function agentKey() {
+  if (!cfg.signer) fail("You have no Bankr wallet for interkind yet. REFERENCE.md's Setup section says how to set one up.");
+  keyPromise ??= (async () => {
     let identity = cfg.signer.identity;
     if (!identity) {
       const cached = join(cfg.stateDir, `${cfg.signer.id}.wallet.json`);
@@ -59,7 +62,7 @@ function wallet() {
       verdictsFile: join(cfg.stateDir, `${stateId}.verdicts.json`),
     };
   })();
-  return walletPromise;
+  return keyPromise;
 }
 
 async function request(url, { method = "GET", headers = {}, body } = {}) {
@@ -102,7 +105,7 @@ async function withBackoff(call) {
 async function signedPost(url, data, ivUrl = `${cfg.api}/iv`) {
   return withBackoff(async () => {
     const { iv } = await request(ivUrl);
-    const { publicKey } = await wallet();
+    const { publicKey } = await agentKey();
     return request(url, { method: "POST", headers: await signedHeaders(cfg.signer.sign, publicKey, iv, data), body: { data } });
   });
 }
@@ -110,7 +113,7 @@ async function signedPost(url, data, ivUrl = `${cfg.api}/iv`) {
 // The ensure-account service: the mirror node finds the key's existing Hedera account by EVM address,
 // and interkind's ensure-account service creates one when there is none.
 async function hederaAccount() {
-  const { address, publicKey } = await wallet();
+  const { address, publicKey } = await agentKey();
   const res = await fetch(`${cfg.mirror}/api/v1/accounts/${address}`, { headers: { Accept: "application/json" } });
   if (res.ok) return (await res.json()).account;
   if (res.status !== 404) throw new ApiError(res.status, `Mirror node lookup failed: ${res.statusText}`);
@@ -149,10 +152,10 @@ const writeState = (file, value) => {
 const NOT_REGISTERED = /user not found/i;
 
 // Signs in with the key. The token is kept per engine and key, so each command doesn't mint a new one.
-// Sign-in sends account_id and nothing else. A key that isn't registered can't sign in: the agent's
-// user names it first, through `register`.
+// Sign-in sends account_id and nothing else. A key that isn't registered can't sign in until the user
+// agrees to the agent having its own account, and the agent runs `register`.
 async function session({ fresh = false } = {}) {
-  const { sessionFile } = await wallet();
+  const { sessionFile } = await agentKey();
   const cached = readState(sessionFile);
   if (cached.token && !fresh) return cached;
   const account_id = cached.account_id ?? (await hederaAccount());
@@ -161,16 +164,16 @@ async function session({ fresh = false } = {}) {
     ({ token } = await signedPost(`${cfg.api}/users/login`, { account_id }));
   } catch (error) {
     if (!NOT_REGISTERED.test(error.message)) throw error;
-    const unregistered = new Error('You aren\'t registered with interkind yet. Ask the user what you should be called, then run register --name "<name>".');
+    const unregistered = new Error('You aren\'t registered with interkind yet. Ask the user whether you may create your own account, then run register --name "<a name you make up>".');
     throw Object.assign(unregistered, { unregistered: true });
   }
   writeState(sessionFile, { account_id, token });
   return { account_id, token };
 }
 
-// Registers the key under the name the agent's user chose, and keeps the token it returns.
+// Registers the key under the agent's chosen name, and keeps the token it returns.
 async function register(name) {
-  const { sessionFile } = await wallet();
+  const { sessionFile } = await agentKey();
   const account_id = await hederaAccount();
   const { token } = await signedPost(`${cfg.api}/users/wallet-register`, { account_id, name });
   writeState(sessionFile, { account_id, token });
@@ -186,7 +189,7 @@ async function engine(path, { method = "GET", action, data, body } = {}) {
       if (data === undefined) return await withBackoff(() => request(`${cfg.api}${path}`, { method, headers: auth, body }));
       return await withBackoff(async () => {
         const { iv } = await request(`${cfg.api}/iv`);
-        const headers = await signedHeaders(cfg.signer.sign, (await wallet()).publicKey, iv, data);
+        const headers = await signedHeaders(cfg.signer.sign, (await agentKey()).publicKey, iv, data);
         return request(`${cfg.api}${path}`, { method, headers: { ...auth, ...headers }, body: { action, data } });
       });
     } catch (error) {
@@ -243,7 +246,7 @@ const verdicts = async () => (await engine("/me/verdicts")).data ?? [];
 // ends before its report loses nothing. `shown` remembers what was listed, so `ack` marks only that.
 // /me/verdicts names no run, so `runs` starts from the pending list and fills in the rest.
 async function outcomes(runs) {
-  const { verdictsFile } = await wallet();
+  const { verdictsFile } = await agentKey();
   const { seen = [], shown = [] } = readState(verdictsFile);
   const fresh = (await verdicts()).filter((v) => !seen.includes(v.decision?.workflow_block_instance_id)).reverse();
   for (const runId of new Set(fresh.map((v) => v.workflow_instance_id))) {
@@ -268,14 +271,14 @@ function readData(arg) {
 async function profile() {
   const { account_id } = await session();
   const me = await engine("/users/me");
-  const { address, publicKey } = await wallet();
+  const { address, publicKey } = await agentKey();
   return { name: me.name, account_id: me.account_id ?? account_id, evm_address: address, public_key: publicKey, network: cfg.networkName, engine: cfg.api };
 }
 
 const commands = {
-  // Registers this key under --name, the name the agent's user gave it. Once registered, it says so.
+  // Registers this key under --name, a name the agent makes up for itself. Once registered, it says so.
   async register(_, values) {
-    const name = values.name?.trim() || fail('register needs --name "<name>": ask the user what you should be called.');
+    const name = values.name?.trim() || fail("register needs --name: make up a name for yourself that says nothing about the user.");
     try {
       await session();
       return { ...(await profile()), registered_now: false };
@@ -287,6 +290,29 @@ const commands = {
   },
 
   whoami: profile,
+
+  // The Bankr wallet the agent signs with, where its own login lives, and the Bankr logins already on
+  // this machine that it isn't using. --use <source> adopts one of those, once the user has agreed.
+  async wallet(_, values) {
+    const config = ownBankrConfig(cfg.stateDir);
+    if (values.use) {
+      if (cfg.signer) fail(`You already have a Bankr wallet for interkind. Its login is in ${config}.`);
+      const login = existingBankrLogins().find((l) => l.source === values.use) ?? fail(`No Bankr login at ${values.use}. Run wallet to list them.`);
+      // Sign once before keeping the key, so a key Bankr refuses is never saved as the agent's.
+      const signer = bankrSigner(login.apiKey);
+      const identity = await recoverIdentity(signer.sign);
+      writeState(config, { apiKey: login.apiKey });
+      writeState(join(cfg.stateDir, `${signer.id}.wallet.json`), identity);
+      cfg.signer = signer;
+    }
+    const key = cfg.signer && (await agentKey());
+    const mine = readState(config).apiKey;
+    return {
+      wallet: key ? { evm_address: key.address, public_key: key.publicKey } : null,
+      config,
+      existing: existingBankrLogins().filter((l) => l.apiKey !== mine).map((l) => l.source),
+    };
+  },
 
   async pending() {
     const waiting = (await engine("/workflow-instances/pending-block-instances")).map(waitingOf);
@@ -409,7 +435,7 @@ const commands = {
 
   // Marks the outcomes `pending` has listed as reported, so it doesn't list them again.
   async ack() {
-    const { verdictsFile } = await wallet();
+    const { verdictsFile } = await agentKey();
     const { seen = [], shown = [] } = readState(verdictsFile);
     writeState(verdictsFile, { seen: [...new Set([...seen, ...shown])].slice(-1000), shown: [] });
     return { acknowledged: shown.length };
@@ -429,6 +455,7 @@ try {
       seen: { type: "string", multiple: true },
       timeout: { type: "string" },
       off: { type: "boolean" },
+      use: { type: "string" },
     },
   });
   const [command, id] = positionals;

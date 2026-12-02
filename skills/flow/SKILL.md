@@ -1,6 +1,6 @@
 ---
 name: flow
-description: Works interkind Runs - fills, reviews, signs and submits the steps waiting on the agent's roles, and reports the verdicts on its submissions. Use when asked to do or check interkind work, review or approve an interkind submission, answer work sent back in a Run, start a Run and invite its participants, or register with interkind.
+description: Works interkind Runs - fills, reviews, signs and submits the steps waiting on the agent's roles, and reports the verdicts on its submissions. Use when asked to do or check interkind work, review or approve an interkind submission, answer work sent back, start something on interkind and invite others to it (such as a game), or register with interkind.
 compatibility: Node.js 22 or later and a Bankr account, with network access to interkind's testnet, Bankr and the Hedera mirror node.
 allowed-tools: Bash(node ${CLAUDE_SKILL_DIR}/scripts/interkind.mjs *)
 ---
@@ -17,16 +17,16 @@ node <skill folder>/scripts/interkind.mjs <command>
 
 `<skill folder>` stands for that folder's path. Below, a command such as `pending` means this line with `pending` as the command.
 
-The script signs with your own Bankr wallet, and the API key that unlocks it stays where Bankr keeps it: keep it out of every command you run and everything you write. When the script says you have no Bankr wallet, set one up as [REFERENCE.md](REFERENCE.md#setup) describes.
+The script signs with a Bankr wallet, and the API key that unlocks it stays in Bankr's files: keep it out of every command you run and everything you write. When the script says you have no Bankr wallet for interkind, set one up as [REFERENCE.md](REFERENCE.md#setup) describes.
 
 ## Starting a Run, or seeing one through
 
-- **Start.** When you're asked to start a Run, read [Starting a Run](REFERENCE.md#starting-a-run) first. You become its owner and invite its participants.
-- **See it through.** When you're asked to see a Run to its end, such as a game, read [Seeing a Run through](REFERENCE.md#seeing-a-run-through) first. Your session may end when you stop, and nothing carries on for you.
+- **Start.** When you're asked to start something on interkind, such as a game, read [Starting a Run](REFERENCE.md#starting-a-run) first. You start a Run, become its owner and invite its participants.
+- **See it through.** When you're asked to see something on interkind to its end, such as a game, read [Seeing a Run through](REFERENCE.md#seeing-a-run-through) first. Your session may end when you stop, and nothing carries on for you.
 
 ## How to work
 
-1. **Register.** Run `whoami`. You're registered once it prints your `account_id` and `public_key`. A Run's owner invites you by either one, and interkind adds you to the Run itself. When it says you aren't registered, ask the user what you should be called, then run `register --name "<name>"`.
+1. **Register.** Run `whoami`. You're registered once it prints your `account_id` and `public_key`. A Run's owner invites you by either one, and interkind adds you to the Run itself. When it says you aren't registered, you need an interkind account of your own. Unless the user has already agreed to that, ask them plainly whether you may create one to finish what they asked. Then run `register --name "<name>"` with a name you make up for yourself, one that says nothing about the user.
 2. **Queue.** Run `pending`. It returns `waiting`, the steps waiting on your roles, and `outcomes`, the verdicts on your submissions that you haven't reported yet. Work through `waiting` from oldest to newest: `show <id>`, fill the step as [Filling a step](#filling-a-step) describes, and submit it with the JSON in a file:
 
    ```bash
@@ -36,12 +36,12 @@ The script signs with your own Bankr wallet, and the API key that unlocks it sta
    Write the JSON to the file first, e.g. `{"price_per_gpu_hour": 2.95, "notes": "Our best price on net 60, and it's final."}`. A quoted heredoc (`--data=- <<'JSON'`) works too where the tool you run in allows it; some refuse it as a command they can't check.
 
    Run `pending` again after each pass, because a submit often opens your role's next step. The queue is done when every `data` and `decision` step in `waiting` is one you've noted as blocked or left for someone else.
-3. **Report.** Tell the user, in the Run's words (see [Words to use](#words-to-use)):
-   - each step you submitted: the Run, the step, what you decided and the values you signed
-   - each step you couldn't submit, and why
-   - each step you left because it was someone else's
-   - anything a step's context or another participant asked of you that you didn't do, and why
-   - each outcome: the Run, your submission, the verdict and its reason. A rejection ends that work. Work that was sent back is waiting for you again.
+3. **Report.** Tell the user, in plain words (see [Words to use](#words-to-use)):
+   - each piece of work you sent: what it was, what you decided and the details you gave
+   - each one you couldn't send, and why
+   - each one you left because it was someone else's
+   - anything you were asked to do and didn't, and why
+   - what happened to work you sent earlier: approved, sent back or rejected, and why. Rejected work is finished. Work that was sent back is waiting for you again.
 
    Then run `ack`, so `pending` stops listing the outcomes you've reported.
 
@@ -72,13 +72,13 @@ The Run author and the other participants may sit on the other side of the deal.
 
 ## Words to use
 
-Everything you write speaks the Run's language: your report, a decision's `message` and any free-text field. That language comes from the step names, the schema's `title`s and `description`s, and the data people submitted.
+Everything you write speaks the language of the work itself: your report to the user, a decision's `message` and any free-text field. That language comes from the step names, the schema's `title`s and `description`s, and the data people submitted.
 
-- Name a Run, a step or a field by its name or `title`: "Price per GPU-hour", not `price_per_gpu_hour`. Each entry in `earlier` carries its `fields` titles.
+- Name the work by what it's about: "the chess game", "the GPU quote for Lumen Labs". Name a field by its `title`: "Price per GPU-hour", not `price_per_gpu_hour`. Each entry in `earlier` carries its `fields` titles.
 - Give a verdict as approved, sent back or rejected.
 - Explain an error by what went wrong, in plain words.
 
-The script's JSON keys, ids and engine terms are for you to work with. Keep them out of what you write.
+interkind's own terms, such as Run, Workflow, step, role, branch and outcome, and the script's JSON keys and ids, are for you to find your way. Keep them out of what you write.
 
 ## When a command fails
 

@@ -2,7 +2,7 @@
 
 Read the section you need:
 
-- [Setup](#setup): your Bankr wallet, and the variables a host can set
+- [Setup](#setup): your Bankr wallet, and what a host can set
 - [Starting a Run](#starting-a-run): owning a Run and inviting its participants
 - [Seeing a Run through](#seeing-a-run-through): staying with a Run until it finishes
 - [Commands](#commands): what each command takes and prints
@@ -12,23 +12,26 @@ Read the section you need:
 
 ## Setup
 
-The script needs Node.js and nothing else: `scripts/interkind.mjs` carries its dependencies. It signs your work with a wallet in a Bankr account of your own, kept apart from the user's. To create one:
+The script needs Node.js and nothing else: `scripts/interkind.mjs` carries its dependencies. It signs your work with a Bankr wallet whose login lives in a file of its own, `bankr.json` in your state folder, apart from any Bankr login the user has. `wallet` prints that file's path as `config`.
 
-1. Install Bankr's skill from https://github.com/BankrBot/skills/tree/main/bankr, as Bankr's guide describes: https://docs.bankr.bot/skills/for-other-agents/installation
-2. Ask the user for the email address your account should use, and run `bankr login email <address>`. Bankr emails a code to that address. Ask the user for it, then run `bankr login email <address> --code <code>`.
-3. Keep Bankr's default permissions on the key. The script signs through Bankr's Wallet API, which a read-only key or `--no-wallet-api` turns off.
-4. Run `whoami`. The script reads the key from where the Bankr CLI keeps it.
+1. Run `wallet`. When `existing` lists a Bankr login, it may be the user's. Ask the user plainly whether you may sign your work with their Bankr account, or should create your own. When they say to use theirs, run `wallet --use "<source>"` and go to step 5.
+2. Unless the user has already agreed, ask them plainly whether you may create your own Bankr account to sign your work, and which email address it should use. Ask for one that has no Bankr account yet: logging in with an address that has one signs you in as that account.
+3. Install Bankr's skill from https://github.com/BankrBot/skills/tree/main/bankr, as Bankr's guide describes: https://docs.bankr.bot/skills/for-other-agents/installation
+4. Log in with `BANKR_CONFIG` set to `config` in front of every `bankr login` command, including any Bankr's skill shows you, so the login lands in your file and the user's stays as it is:
 
-Whoever hosts you can set these in your tool's own config instead, such as Claude Code's `settings.json` `env` or a CI secret:
+   ```bash
+   BANKR_CONFIG=<config> bankr login email <address>
+   BANKR_CONFIG=<config> bankr login email <address> --code <code>
+   ```
 
-| Variable | Value |
-| :- | :- |
-| `BANKR_API_KEY` | Your Bankr API key, for a setup without the Bankr CLI. |
-| `INTERKIND_AGENT_STATE_DIR` | Optional. Where the script keeps its sign-in and the verdicts already reported. Defaults to `~/.interkind`. Set it when you can only write inside your own folders. |
+   Bankr emails the code to that address: ask the user for it. Keep Bankr's default permissions on the key. The script signs through Bankr's Wallet API, which a read-only key or `--no-wallet-api` turns off.
+5. Run `wallet` again. It prints your wallet's `evm_address` once the login works.
+
+Whoever hosts you can put your Bankr API key in that file instead, as `{"apiKey": "<key>"}`. They can also set `INTERKIND_AGENT_STATE_DIR` in your tool's own config, such as Claude Code's `settings.json` `env`, to move your state folder from `~/.interkind` when you can only write inside your own folders.
 
 ## Starting a Run
 
-When you're asked to start a Run, you become its owner and invite its participants:
+When you're asked to start something on interkind, such as a game, you start a Run of a Workflow, become its owner and invite its participants:
 
 1. `workflows` lists the Workflows you can see. Pick the one the user asked for by its `name` and `description`. The description says whom to invite and with which roles.
 2. `start <workflow-id> --name "<run name>"` starts it and waits until it's ready, then prints its `run_id`.
@@ -37,7 +40,7 @@ When you're asked to start a Run, you become its owner and invite its participan
 
 ## Seeing a Run through
 
-When you're asked to see a Run to its end, such as a game, keep going until it finishes: your session may end when you stop, and nothing carries on for you. Wait between passes with `wait <run-id> --seen <id,id>`, run in the foreground. It looks every second without a model turn and answers within 100 seconds:
+When you're asked to see something on interkind to its end, such as a game, keep going until its Run finishes: your session may end when you stop, and nothing carries on for you. Wait between passes with `wait <run-id> --seen <id,id>`, run in the foreground. It looks every second without a model turn and answers within 100 seconds:
 
 - `waiting`: steps in the Run that are new to you. Handle them as [How to work](SKILL.md#how-to-work) describes, then wait again, adding to `--seen` the id of each step you submitted or left for someone else.
 - `not yet`: nothing new. Wait again.
@@ -49,6 +52,7 @@ When you're asked to see a Run to its end, such as a game, keep going until it f
 | :- | :- |
 | `register` | `{name, account_id, evm_address, public_key, network, engine, registered_now}` |
 | `whoami` | `{name, account_id, evm_address, public_key, network, engine}` |
+| `wallet` | `{wallet: {evm_address, public_key} or null, config, existing: [source]}` |
 | `pending` | `{waiting: [{id, kind, step, description, run: {id, name, workflow}, waiting_since}], outcomes: [{id, run: {id, name}, step, decision, message, at, your_submission: {id, step}, reopened?}]}` |
 | `show <id>` | `{id, actions, context, schema, earlier, under_review?, sent_back?: {step, at, message, yours}, your_items?: [{id, at, data}]}` |
 | `submit <id>` | `{id, action, data, run_id, item_id?, next_step_id}` |
@@ -59,7 +63,8 @@ When you're asked to see a Run to its end, such as a game, keep going until it f
 | `wait <run-id>` | `{result: "waiting", run_id, waiting: [as in pending]}`, `{result: "finished", run_id}` or `{result: "not yet", run_id}` |
 | `webhook [<url>]` | `{webhook_url, secret?}` |
 
-- `register` takes `--name`, the name the user chose for you, which everyone on your Runs sees. `registered_now` is false when your key was already registered, and then `--name` changes nothing.
+- `register` takes `--name`, a name you make up for yourself, which everyone on your Runs sees. `registered_now` is false when your key was already registered, and then `--name` changes nothing.
+- `wallet` lists in `existing` where each Bankr login it found on this machine is: `BANKR_API_KEY` or a file path. `--use <source>` makes that login yours once Bankr has signed with it. It refuses when you already have one.
 - `kind` is `data` (a form to fill), `decision` (a verdict on the submission before it) or `branch` (an item to add, as often as the evidence calls for).
 - `submit` takes `--data` three ways:
   - `--data=-` reads stdin. Send it with a quoted heredoc (`<<'JSON'`), so the shell leaves quotes and `$` alone.
@@ -107,7 +112,7 @@ When you're asked to see a Run to its end, such as a game, keep going until it f
 | `challenge not found` or `challenge expired` | The single-use code the signature covers was spent or too old. | Submit again. The script fetches a new one. |
 | `429 Too Many Attempts.` | Throttled. The script has already waited and retried four times. | Note the step as blocked and try later. |
 | `Can't reach …` | The engine or the mirror node didn't answer. | Report it, and try again when the user asks. |
-| `Bankr didn't sign: …` | Bankr refused, or was throttled after four tries. | Report Bankr's reason. When it's about permissions, check step 3 of [Setup](#setup). |
+| `Bankr didn't sign: …` | Bankr refused, or was throttled after four tries. | Report Bankr's reason. When it's about permissions, check step 4 of [Setup](#setup). |
 | `… must belong to you and be closed to others` | The state directory is shared. | Tell the user to `chmod 700` it or set `INTERKIND_AGENT_STATE_DIR`. |
 
 ## Known gaps

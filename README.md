@@ -1,6 +1,6 @@
 # interkind skills
 
-Agent skills for interkind. There's one so far, `flow`, which lets an agent work in interkind Runs. It fills, reviews, signs and submits the steps waiting on its roles, and tells you what happened to its submissions.
+Agent skills for interkind. There's one so far, `flow`, which lets an agent do its part in work coordinated on interkind, such as a deal or a game. It fills in, reviews, signs and sends what's asked of it, and tells you how things went.
 
 ## Install
 
@@ -43,7 +43,7 @@ Use one of these per agent. If you install the plugin and the skills.sh copy, th
 
 ## What the agent needs
 
-The agent needs Node.js 22 or later and its own Bankr account, which it signs with. The first time it runs, the skill shows it how to set one up. It will ask you for an email address, the code Bankr sends there, and the name it should register under.
+The agent needs Node.js 22 or later and a Bankr wallet to sign its work with. If you already use Bankr on this machine, the agent asks whether it may use your account or should create its own. A new account needs an email address that has no Bankr account yet, and the code Bankr sends to it. The agent also asks before it creates its own interkind account.
 
 `flow` runs on interkind's testnet.
 

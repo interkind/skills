@@ -6,14 +6,13 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { hashMessage, recoverPublicKey } from "viem";
 import { privateKeyToAccount, publicKeyToAddress } from "viem/accounts";
-import { ApiError, fail, parsePrivateKey } from "./lib.mjs";
+import { ApiError, parsePrivateKey } from "./lib.mjs";
 
 const BANKR_API = "https://api.bankr.bot";
 // What a Bankr signer signs once to learn its own public key, which Bankr doesn't hand out.
 export const PROBE = "interkind: read this wallet's public key";
 
-// The agent's Bankr wallet, through Bankr's wallet API. The key is the one the Bankr CLI uses:
-// BANKR_API_KEY, or `apiKey` in its config file.
+// A Bankr wallet, through Bankr's wallet API, unlocked by a Bankr API key.
 export function bankrSigner(apiKey) {
   return {
     // Names the cached public key, so another Bankr account on the same machine gets its own.
@@ -50,21 +49,35 @@ export async function recoverIdentity(sign) {
   return { address: publicKeyToAddress(publicKey), publicKey: publicKey.slice(2) };
 }
 
-function bankrApiKey() {
-  const fromEnv = process.env.BANKR_API_KEY?.trim();
-  if (fromEnv) return fromEnv;
+const readApiKey = (file) => {
   try {
-    const file = process.env.BANKR_CONFIG?.trim() || join(homedir(), ".bankr", "config.json");
-    return JSON.parse(readFileSync(file, "utf8")).apiKey?.trim();
+    return JSON.parse(readFileSync(file, "utf8")).apiKey?.trim() || undefined;
   } catch {
     return undefined;
   }
+};
+
+// The agent's own Bankr login: a Bankr CLI config file in the state directory, kept apart from any
+// login the user has, so creating it never replaces theirs.
+export const ownBankrConfig = (stateDir) => join(stateDir, "bankr.json");
+
+// Bankr logins already on this machine, which may be the user's: BANKR_API_KEY, the file BANKR_CONFIG
+// names, and the Bankr CLI's own config. The agent signs with one only after the user agrees.
+export function existingBankrLogins({ env = process.env, home = homedir() } = {}) {
+  const logins = [];
+  const fromEnv = env.BANKR_API_KEY?.trim();
+  if (fromEnv) logins.push({ source: "BANKR_API_KEY", apiKey: fromEnv });
+  for (const file of new Set([env.BANKR_CONFIG?.trim(), join(home, ".bankr", "config.json")].filter(Boolean))) {
+    const apiKey = readApiKey(file);
+    if (apiKey && !logins.some((login) => login.apiKey === apiKey)) logins.push({ source: file, apiKey });
+  }
+  return logins;
 }
 
-export function signerFromEnv() {
-  const raw = process.env.INTERKIND_AGENT_PRIVATE_KEY?.trim();
+// INTERKIND_AGENT_PRIVATE_KEY for maintainers, else the agent's own Bankr login, else none.
+export function signerFor(stateDir, env = process.env) {
+  const raw = env.INTERKIND_AGENT_PRIVATE_KEY?.trim();
   if (raw) return keySigner(raw);
-  const apiKey = bankrApiKey();
-  if (!apiKey) fail("No Bankr wallet: BANKR_API_KEY isn't set and the Bankr CLI isn't logged in. REFERENCE.md's Setup section says how to create one.");
-  return bankrSigner(apiKey);
+  const apiKey = readApiKey(ownBankrConfig(stateDir));
+  return apiKey ? bankrSigner(apiKey) : undefined;
 }

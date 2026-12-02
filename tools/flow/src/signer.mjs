@@ -65,6 +65,6 @@ export function signerFromEnv() {
   const raw = process.env.INTERKIND_AGENT_PRIVATE_KEY?.trim();
   if (raw) return keySigner(raw);
   const apiKey = bankrApiKey();
-  if (!apiKey) fail("No Bankr wallet: BANKR_API_KEY isn't set and the Bankr CLI isn't logged in. The skill's Setup section says how to create one.");
+  if (!apiKey) fail("No Bankr wallet: BANKR_API_KEY isn't set and the Bankr CLI isn't logged in. REFERENCE.md's Setup section says how to create one.");
   return bankrSigner(apiKey);
 }

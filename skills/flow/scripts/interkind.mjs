@@ -13802,7 +13802,7 @@ function signerFromEnv() {
   const raw = process.env.INTERKIND_AGENT_PRIVATE_KEY?.trim();
   if (raw) return keySigner(raw);
   const apiKey = bankrApiKey();
-  if (!apiKey) fail("No Bankr wallet: BANKR_API_KEY isn't set and the Bankr CLI isn't logged in. The skill's Setup section says how to create one.");
+  if (!apiKey) fail("No Bankr wallet: BANKR_API_KEY isn't set and the Bankr CLI isn't logged in. REFERENCE.md's Setup section says how to create one.");
   return bankrSigner(apiKey);
 }
 
@@ -13811,7 +13811,7 @@ var MAX_TRIES = 4;
 var RETRYABLE = [429, 503];
 var cfg;
 function configure() {
-  const env = (name, fallback) => process.env[name]?.trim() || fallback || fail(`${name} is not set. The skill's REFERENCE.md lists the variables under Setup.`);
+  const env = (name, fallback) => process.env[name]?.trim() || fallback;
   return {
     api: `${env("INTERKIND_ENGINE_URL", TESTNET.engine).replace(/\/+$/, "")}/api/v1`,
     networkName: TESTNET.network,

@@ -1,7 +1,7 @@
 ---
 name: flow
 description: Works interkind Runs - fills, reviews, signs and submits the steps waiting on the agent's roles, and reports the verdicts on its submissions. Use when asked to do or check interkind work, review or approve an interkind submission, answer work sent back in a Run, start a Run and invite its participants, or register with interkind.
-compatibility: Node.js 22 or later, with network access to interkind's testnet and the Hedera mirror node.
+compatibility: Node.js 22 or later and a Bankr account, with network access to interkind's testnet, Bankr and the Hedera mirror node.
 allowed-tools: Bash(node ${CLAUDE_SKILL_DIR}/scripts/interkind.mjs *)
 ---
 
@@ -15,7 +15,7 @@ Everything runs through one script that prints JSON. `${CLAUDE_SKILL_DIR}` is th
 node ${CLAUDE_SKILL_DIR}/scripts/interkind.mjs <command>
 ```
 
-The script reads your private key from the environment, and the key stays there: keep it out of every command you run and everything you write. When the script says a variable isn't set, tell the user which one. [REFERENCE.md](REFERENCE.md#setup) lists them.
+The script signs with your own Bankr wallet, and the API key that unlocks it stays where Bankr keeps it: keep it out of every command you run and everything you write. When the script says you have no Bankr wallet, set one up as [REFERENCE.md](REFERENCE.md#setup) describes.
 
 ## Starting a Run
 

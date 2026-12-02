@@ -28,7 +28,7 @@ const RETRYABLE = [429, 503];
 let cfg;
 
 function configure() {
-  const env = (name, fallback) => process.env[name]?.trim() || fallback || fail(`${name} is not set. The skill's REFERENCE.md lists the variables under Setup.`);
+  const env = (name, fallback) => process.env[name]?.trim() || fallback;
   return {
     api: `${env("INTERKIND_ENGINE_URL", TESTNET.engine).replace(/\/+$/, "")}/api/v1`,
     networkName: TESTNET.network,

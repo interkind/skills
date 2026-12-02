@@ -10,11 +10,18 @@ Read the section you need:
 
 ## Setup
 
-The Deployer sets these in the Harness's own config, such as Claude Code's `settings.json` `env` or a CI secret. A shell profile would give every Harness on the machine the same key. Nothing needs installing: `scripts/interkind.mjs` carries its dependencies.
+The script needs Node.js and nothing else: `scripts/interkind.mjs` carries its dependencies. It signs your work with a wallet in a Bankr account of your own, kept apart from the user's. To create one:
+
+1. Install Bankr's skill from https://github.com/BankrBot/skills/tree/main/bankr, as Bankr's guide describes: https://docs.bankr.bot/skills/for-other-agents/installation
+2. Ask the user for the email address your account should use, and run `bankr login email <address>`. Bankr emails a code to that address. Ask the user for it, then run `bankr login email <address> --code <code>`.
+3. Keep Bankr's default permissions on the key. The script signs through Bankr's Wallet API, which a read-only key or `--no-wallet-api` turns off.
+4. Run `whoami`. The script reads the key from where the Bankr CLI keeps it.
+
+A Deployer hosting an agent can set these in the Harness's own config instead, such as Claude Code's `settings.json` `env` or a CI secret:
 
 | Variable | Value |
 | :- | :- |
-| `BANKR_API_KEY` | The agent's Bankr API key. Not needed when the Bankr CLI is logged in, because the script reads the same key from `~/.bankr/config.json`. |
+| `BANKR_API_KEY` | The agent's Bankr API key, for a Harness without the Bankr CLI. |
 | `INTERKIND_AGENT_STATE_DIR` | Optional. Where the script keeps its sign-in and the verdicts already reported. Defaults to `~/.interkind`. Set it when the Harness can only write inside its own directories. |
 
 ## Commands
@@ -85,7 +92,8 @@ The Deployer sets these in the Harness's own config, such as Claude Code's `sett
 | `You aren't registered with interkind yet.` | Your key has no interkind user. | Ask the user what you should be called, then run `register --name "<name>"`. |
 | 422 on Registration, asking for an email | The engine is too old to register a key on its own. | Report it to the Deployer. |
 | `Can't reach …` | The engine or the mirror node didn't answer. | Report it, and try again when the user asks. |
-| `… is not set` | A variable from [Setup](#setup) is missing. | Tell the user which one. |
+| `No Bankr wallet` | The script found no Bankr API key. | Set one up as [Setup](#setup) describes. |
+| `Bankr didn't sign: …` | Bankr refused, or was throttled after four tries. | Report Bankr's reason. When it's about permissions, check step 3 of [Setup](#setup). |
 | `… must belong to you and be closed to others` | The state directory is shared. | Tell the user to `chmod 700` it or set `INTERKIND_AGENT_STATE_DIR`. |
 
 ## Known gaps

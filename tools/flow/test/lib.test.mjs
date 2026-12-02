@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
-import { hashTypedData, recoverTypedDataAddress } from "viem";
+import { recoverMessageAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { describe as describeStep, outcomeOf, parsePrivateKey, prepare, signedHeaders, typedData, validate, waitFor, waitingOf, workflowOf } from "../src/lib.mjs";
+import { describe as describeStep, outcomeOf, parsePrivateKey, prepare, signedHeaders, signedText, validate, waitFor, waitingOf, workflowOf } from "../src/lib.mjs";
+import { bankrSigner, keySigner, recoverIdentity } from "../src/signer.mjs";
 
 const KEY = "0x4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318";
 
@@ -63,15 +64,8 @@ test("validate reports every problem by key", () => {
   assert.throws(() => validate(schema, { terms: "net_60" }), (error) => error.details.some((p) => p.key === "reason"));
 });
 
-// Vectors from the engine's own tests, so the two implementations can't drift apart unnoticed.
-test("typedData hashes to the engine's EIP-712 digest (Eip712HashBuilderTest)", () => {
-  const typed = typedData(137, "a3f8c2e1b4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1", { account_id: "0xTestAddress" });
-  assert.equal(typed.message.contents, '{"account_id":"0xTestAddress"}');
-  assert.equal(hashTypedData(typed), "0x7ffbc0406d101810fa9f04361def425210c9101312fdd07f97bc082a051a0414");
-});
-
-test("contents canonicalise as the engine's JsonCanonicaliserService does", () => {
-  const sha256 = (text) => createHash("sha256").update(text).digest("hex");
+// The engine's JsonCanonicaliserService vectors, so the two implementations can't drift apart unnoticed.
+test("signedText is the iv and the SHA-256 of the canonical JSON, as the engine builds it", () => {
   const product = {
     product_id: "ABC123",
     name: "Certified Offset Unit",
@@ -79,24 +73,43 @@ test("contents canonicalise as the engine's JsonCanonicaliserService does", () =
     issued_at: "2025-07-22T13:00:00Z",
     metadata: { project: "Rainforest Reforestation", location: "Amazon Basin", co2_tonnes: 1.5 },
   };
-  assert.equal(sha256(typedData(296, "iv", product).message.contents), "545cf40fb65a8e87f6173131f93d0dcd05ff97b87a5dc3bc445389f963518a96");
+  assert.equal(signedText("iv", product), "iv545cf40fb65a8e87f6173131f93d0dcd05ff97b87a5dc3bc445389f963518a96");
   const separators = { s: `a${String.fromCodePoint(0x2028)}b${String.fromCodePoint(0x2029)}c`, ctl: `${String.fromCharCode(15)}\n"\\/` };
-  assert.equal(
-    Buffer.from(typedData(296, "iv", separators).message.contents).toString("hex"),
-    "7b2263746c223a225c75303030665c6e5c225c5c2f222c2273223a2261e280a862e280a963227d",
-  );
+  const canonical = Buffer.from("7b2263746c223a225c75303030665c6e5c225c5c2f222c2273223a2261e280a862e280a963227d", "hex");
+  assert.equal(signedText("iv", separators), `iv${createHash("sha256").update(canonical).digest("hex")}`);
 });
 
-test("signedHeaders signs the typed data with the agent's key", async () => {
-  const account = privateKeyToAccount(KEY);
-  const headers = await signedHeaders(account, 296, "iv-123", { b: "two", a: 1.5, c: true });
-  assert.equal(headers["X-Public-Key"], account.publicKey.slice(2));
-  assert.equal(headers["X-Chain-Id"], "296");
+test("signedHeaders personal_signs the signed text with the agent's key", async () => {
+  const signer = keySigner(KEY);
+  const headers = await signedHeaders(signer.sign, signer.identity.publicKey, "iv-123", { b: "two", a: 1.5, c: true });
+  assert.equal(headers["X-Public-Key"], privateKeyToAccount(KEY).publicKey.slice(2));
+  assert.equal(headers["X-Algorithm"], "ecdsa");
+  assert.equal(headers["X-Chain-Id"], undefined);
   const signature = `0x${Buffer.from(headers["X-Signature"], "base64").toString("hex")}`;
   assert.equal(signature.length, 2 + 65 * 2);
-  const typed = typedData(296, "iv-123", { b: "two", a: 1.5, c: true });
-  assert.equal(typed.message.contents, '{"a":1.5,"b":"two","c":true}');
-  assert.equal(await recoverTypedDataAddress({ ...typed, signature }), account.address);
+  assert.equal(await recoverMessageAddress({ message: signedText("iv-123", { a: 1.5, b: "two", c: true }), signature }), signer.identity.address);
+});
+
+test("recoverIdentity finds a signer's public key from one signature", async () => {
+  const signer = keySigner(KEY);
+  assert.deepEqual(await recoverIdentity(signer.sign), signer.identity);
+});
+
+test("bankrSigner asks Bankr's wallet API for a personal_sign", async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push({ url, init });
+    return new Response(JSON.stringify({ success: true, signature: "0xabc", signer: "0x1", signatureType: "personal_sign" }));
+  });
+  assert.equal(await bankrSigner("bk_test").sign("hello"), "0xabc");
+  assert.equal(calls[0].url, "https://api.bankr.bot/wallet/sign");
+  assert.equal(calls[0].init.headers["X-API-Key"], "bk_test");
+  assert.deepEqual(JSON.parse(calls[0].init.body), { signatureType: "personal_sign", message: "hello" });
+});
+
+test("bankrSigner reports Bankr's refusal and keeps its status for retries", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify({ success: false, error: "Rate limited" }), { status: 429, headers: { "retry-after": "6" } }));
+  await assert.rejects(bankrSigner("bk_test").sign("hello"), (error) => error.status === 429 && error.retryAfter === "6" && /Bankr didn't sign: Rate limited/.test(error.message));
 });
 
 test("describe names a data step's values in the Run's words", () => {

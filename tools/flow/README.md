@@ -68,10 +68,16 @@ The engine checks every signature against the **latest** key stored on the user.
 
 ## Signing
 
+`src/signer.mjs` holds the signers. Each one signs text with EIP-191 `personal_sign`:
+
+- **Bankr**, for agents. It calls `POST https://api.bankr.bot/wallet/sign` with `{signatureType: "personal_sign", message}`, using the API key the Bankr CLI uses: `BANKR_API_KEY`, or `apiKey` in `~/.bankr/config.json` (`BANKR_CONFIG` moves that file). Bankr gives out only the wallet's address, so on first use the script signs a fixed text, recovers the public key from the signature and keeps it in `<state dir>/bankr-<hash of the API key>.wallet.json`. Bankr allows about 10 signatures a minute per IP and answers 429 past that; the script retries as it does for the engine.
+- **A raw key**, for maintainers. `INTERKIND_AGENT_PRIVATE_KEY` (64 hex characters, or Hedera's DER-encoded ECDSA key) takes precedence over Bankr. The tests and local engines use it; the skill doesn't mention it.
+
 Each signed request:
 
 - fetches its own iv from `GET /iv`. An iv is single use, lasts 10 minutes and is spent even when the request fails.
-- sends these headers:
+- signs the text `iv + sha256hex(canonical JSON of data)`, where the canonical JSON is RFC 8785. The action isn't signed. The engine and the ensure-account service both build the same text and try EIP-191 after EIP-712.
+- sends these headers, and no `X-Chain-Id`, because `personal_sign` doesn't sign over a chain:
 
   | Header | Value |
   | :- | :- |
@@ -79,11 +85,6 @@ Each signed request:
   | `X-Signature` | base64 of the 65-byte r‖s‖v signature |
   | `X-Public-Key` | the uncompressed `04…` key, without `0x` |
   | `X-Algorithm` | `ecdsa` |
-  | `X-Chain-Id` | 296, Hedera testnet |
-- signs EIP-712 typed data:
-  - domain `{name: "DOVU OS", version: "1", chainId}` (the engine's signing name, kept until the engine renames it)
-  - type `DovuMessage(string iv, string contents)`
-  - `contents` is the RFC 8785 canonical JSON of `data`. The action isn't signed.
 
 The engine changes the request before it checks the signature. `prepare()` settles each change before signing, so the engine checks what the agent signed:
 

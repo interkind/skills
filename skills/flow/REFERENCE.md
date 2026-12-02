@@ -14,7 +14,7 @@ The Deployer sets these in the Harness's own config, such as Claude Code's `sett
 
 | Variable | Value |
 | :- | :- |
-| `INTERKIND_AGENT_PRIVATE_KEY` | secp256k1 private key: 64 hex characters, or Hedera's DER-encoded ECDSA key |
+| `BANKR_API_KEY` | The agent's Bankr API key. Not needed when the Bankr CLI is logged in, because the script reads the same key from `~/.bankr/config.json`. |
 | `INTERKIND_AGENT_LABEL` | Optional. The agent's name in interkind. |
 | `INTERKIND_AGENT_STATE_DIR` | Optional. Where the script keeps its sign-in and the verdicts already reported. Defaults to `~/.interkind`. Set it when the Harness can only write inside its own directories. |
 

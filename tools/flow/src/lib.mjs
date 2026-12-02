@@ -2,6 +2,7 @@
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import canonicalize from "canonicalize";
+import { createHash } from "node:crypto";
 
 // interkind's public testnet. A maintainer points the client at another engine with INTERKIND_ENGINE_URL
 // and INTERKIND_IDENTITY_URL; agents never set them.
@@ -9,7 +10,6 @@ export const TESTNET = {
   network: "testnet",
   engine: "https://test-os.dovu.earth",
   identity: "https://sandbox-sign.interkind.ai/api/ensure-account",
-  chainId: 296,
   mirror: "https://testnet.mirrornode.hedera.com",
 };
 // What a pending block asks of you, by the status the pending list returns it in.
@@ -45,24 +45,18 @@ export function parsePrivateKey(raw) {
   return `0x${hex}`;
 }
 
-// The engine and interkind's Identity Issuance service both check EIP-712 DovuMessage(iv, contents),
-// where contents is the RFC 8785 canonical JSON of `data`. An iv is single use, even on failure.
-// "DOVU OS" and DovuMessage are the engine's signing names and stay until the engine renames them.
-export const typedData = (chainId, iv, data) => ({
-  domain: { name: "DOVU OS", version: "1", chainId },
-  types: { DovuMessage: [{ name: "iv", type: "string" }, { name: "contents", type: "string" }] },
-  primaryType: "DovuMessage",
-  message: { iv, contents: canonicalize(data) },
-});
+// What the engine and interkind's ensure-account service check a personal_sign signature against: the iv,
+// then the hex SHA-256 of the RFC 8785 canonical JSON of `data`. An iv is single use, even on failure.
+export const signedText = (iv, data) => iv + createHash("sha256").update(canonicalize(data)).digest("hex");
 
-export async function signedHeaders(account, chainId, iv, data) {
-  const signature = await account.signTypedData(typedData(chainId, iv, data));
+// `sign` is a signer's sign(); `publicKey` the uncompressed 04… key the signature recovers to.
+export async function signedHeaders(sign, publicKey, iv, data) {
+  const signature = await sign(signedText(iv, data));
   return {
     "X-IV": iv,
     "X-Signature": Buffer.from(signature.slice(2), "hex").toString("base64"),
-    "X-Public-Key": account.publicKey.slice(2),
+    "X-Public-Key": publicKey,
     "X-Algorithm": "ecdsa",
-    "X-Chain-Id": String(chainId),
   };
 }
 

@@ -17,8 +17,8 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { privateKeyToAccount } from "viem/accounts";
-import { ApiError, DECISIONS, TESTNET, describe, fail, kindOf, outcomeOf, parsePrivateKey, prepare, runName, signedHeaders, validate, waitFor, waitingOf, workflowOf } from "./lib.mjs";
+import { ApiError, DECISIONS, TESTNET, describe, fail, kindOf, outcomeOf, prepare, runName, signedHeaders, validate, waitFor, waitingOf, workflowOf } from "./lib.mjs";
+import { recoverIdentity, signerFromEnv } from "./signer.mjs";
 
 const MAX_TRIES = 4;
 // Statuses that mean "try the same call again": throttled, or the engine can't tell yet.
@@ -28,25 +28,38 @@ let cfg;
 
 function configure() {
   const env = (name, fallback) => process.env[name]?.trim() || fallback || fail(`${name} is not set. The skill's REFERENCE.md lists the variables under Setup.`);
-  const api = `${env("INTERKIND_ENGINE_URL", TESTNET.engine).replace(/\/+$/, "")}/api/v1`;
-  const account = privateKeyToAccount(parsePrivateKey(env("INTERKIND_AGENT_PRIVATE_KEY")));
-  const publicKey = account.publicKey.slice(2);
-  const stateId = createHash("sha256").update(`${api}\n${publicKey}`).digest("hex").slice(0, 32);
-  const stateDir = process.env.INTERKIND_AGENT_STATE_DIR?.trim() || join(homedir(), ".interkind");
   return {
-    api,
+    api: `${env("INTERKIND_ENGINE_URL", TESTNET.engine).replace(/\/+$/, "")}/api/v1`,
     networkName: TESTNET.network,
-    chainId: TESTNET.chainId,
     mirror: TESTNET.mirror,
-    account,
-    publicKey,
-    label: process.env.INTERKIND_AGENT_LABEL?.trim() || `agent-${account.address.slice(2, 8).toLowerCase()}`,
+    signer: signerFromEnv(),
     identityUrl: env("INTERKIND_IDENTITY_URL", TESTNET.identity),
-    stateDir,
-    // The token can be thrown away; the verdicts already reported can't, so they live apart.
-    sessionFile: join(stateDir, `${stateId}.session.json`),
-    verdictsFile: join(stateDir, `${stateId}.verdicts.json`),
+    stateDir: process.env.INTERKIND_AGENT_STATE_DIR?.trim() || join(homedir(), ".interkind"),
   };
+}
+
+let walletPromise;
+
+// The agent's address and public key, and the files its state lives in. A Bankr wallet gives out only
+// its address, so the first run signs a fixed text, recovers the public key from it and keeps it.
+function wallet() {
+  walletPromise ??= (async () => {
+    let identity = cfg.signer.identity;
+    if (!identity) {
+      const cached = join(cfg.stateDir, `${cfg.signer.id}.wallet.json`);
+      identity = readState(cached);
+      if (!identity.publicKey) writeState(cached, (identity = await recoverIdentity(cfg.signer.sign)));
+    }
+    const stateId = createHash("sha256").update(`${cfg.api}\n${identity.publicKey}`).digest("hex").slice(0, 32);
+    return {
+      ...identity,
+      label: process.env.INTERKIND_AGENT_LABEL?.trim() || `agent-${identity.address.slice(2, 8).toLowerCase()}`,
+      // The token can be thrown away; the verdicts already reported can't, so they live apart.
+      sessionFile: join(cfg.stateDir, `${stateId}.session.json`),
+      verdictsFile: join(cfg.stateDir, `${stateId}.verdicts.json`),
+    };
+  })();
+  return walletPromise;
 }
 
 async function request(url, { method = "GET", headers = {}, body } = {}) {
@@ -89,17 +102,19 @@ async function withBackoff(call) {
 async function signedPost(url, data, ivUrl = `${cfg.api}/iv`) {
   return withBackoff(async () => {
     const { iv } = await request(ivUrl);
-    return request(url, { method: "POST", headers: await signedHeaders(cfg.account, cfg.chainId, iv, data), body: { data } });
+    const { publicKey } = await wallet();
+    return request(url, { method: "POST", headers: await signedHeaders(cfg.signer.sign, publicKey, iv, data), body: { data } });
   });
 }
 
 // Identity Issuance: the mirror node finds the key's existing Hedera account by EVM address,
 // and interkind's ensure-account service creates one when there is none.
 async function hederaAccount() {
-  const res = await fetch(`${cfg.mirror}/api/v1/accounts/${cfg.account.address}`, { headers: { Accept: "application/json" } });
+  const { address, publicKey } = await wallet();
+  const res = await fetch(`${cfg.mirror}/api/v1/accounts/${address}`, { headers: { Accept: "application/json" } });
   if (res.ok) return (await res.json()).account;
   if (res.status !== 404) throw new ApiError(res.status, `Mirror node lookup failed: ${res.statusText}`);
-  const { account_id } = await signedPost(cfg.identityUrl, { public_key: cfg.publicKey }, cfg.identityUrl);
+  const { account_id } = await signedPost(cfg.identityUrl, { public_key: publicKey }, cfg.identityUrl);
   await untilMirrorKnows(account_id);
   return account_id;
 }
@@ -134,7 +149,8 @@ const writeState = (file, value) => {
 // Signs in with the key, and registers it on first use. The token is kept per engine and key,
 // so each command doesn't mint a new one. Sign-in sends account_id and nothing else.
 async function session({ fresh = false } = {}) {
-  const cached = readState(cfg.sessionFile);
+  const { sessionFile, label } = await wallet();
+  const cached = readState(sessionFile);
   if (cached.token && !fresh) return cached;
   const account_id = cached.account_id ?? (await hederaAccount());
   let token;
@@ -143,9 +159,9 @@ async function session({ fresh = false } = {}) {
     ({ token } = await signedPost(`${cfg.api}/users/login`, { account_id }));
   } catch (error) {
     if (!/user not found/i.test(error.message)) throw error;
-    ({ token, registered } = await signedPost(`${cfg.api}/users/wallet-register`, { account_id, name: cfg.label }));
+    ({ token, registered } = await signedPost(`${cfg.api}/users/wallet-register`, { account_id, name: label }));
   }
-  writeState(cfg.sessionFile, { account_id, token });
+  writeState(sessionFile, { account_id, token });
   return { account_id, token, registered };
 }
 
@@ -159,7 +175,8 @@ async function engine(path, { method = "GET", action, data, body } = {}) {
       if (data === undefined) return await withBackoff(() => request(`${cfg.api}${path}`, { method, headers: auth, body }));
       return await withBackoff(async () => {
         const { iv } = await request(`${cfg.api}/iv`);
-        return request(`${cfg.api}${path}`, { method, headers: { ...auth, ...(await signedHeaders(cfg.account, cfg.chainId, iv, data)) }, body: { action, data } });
+        const headers = await signedHeaders(cfg.signer.sign, (await wallet()).publicKey, iv, data);
+        return request(`${cfg.api}${path}`, { method, headers: { ...auth, ...headers }, body: { action, data } });
       });
     } catch (error) {
       if (error.status !== 401 || attempt > 0) throw error;
@@ -215,13 +232,14 @@ const verdicts = async () => (await engine("/me/verdicts")).data ?? [];
 // ends before its report loses nothing. `shown` remembers what was listed, so `ack` marks only that.
 // /me/verdicts names no run, so `runs` starts from the pending list and fills in the rest.
 async function outcomes(runs) {
-  const { seen = [], shown = [] } = readState(cfg.verdictsFile);
+  const { verdictsFile } = await wallet();
+  const { seen = [], shown = [] } = readState(verdictsFile);
   const fresh = (await verdicts()).filter((v) => !seen.includes(v.decision?.workflow_block_instance_id)).reverse();
   for (const runId of new Set(fresh.map((v) => v.workflow_instance_id))) {
     if (!runs.has(runId)) runs.set(runId, runName(await runRecord(runId)));
   }
   const ids = fresh.map((v) => v.decision?.workflow_block_instance_id).filter(Boolean);
-  writeState(cfg.verdictsFile, { seen, shown: [...new Set([...shown, ...ids])] });
+  writeState(verdictsFile, { seen, shown: [...new Set([...shown, ...ids])] });
   return fresh.map((v) => outcomeOf(v, runs));
 }
 
@@ -239,11 +257,12 @@ const commands = {
   async whoami() {
     const { account_id, registered } = await session();
     const me = await engine("/users/me");
+    const { address, publicKey } = await wallet();
     return {
       name: me.name,
       account_id: me.account_id ?? account_id,
-      evm_address: cfg.account.address,
-      public_key: cfg.publicKey,
+      evm_address: address,
+      public_key: publicKey,
       network: cfg.networkName,
       engine: cfg.api,
       registered_now: Boolean(registered),
@@ -371,8 +390,9 @@ const commands = {
 
   // Marks the outcomes `pending` has listed as reported, so it doesn't list them again.
   async ack() {
-    const { seen = [], shown = [] } = readState(cfg.verdictsFile);
-    writeState(cfg.verdictsFile, { seen: [...new Set([...seen, ...shown])].slice(-1000), shown: [] });
+    const { verdictsFile } = await wallet();
+    const { seen = [], shown = [] } = readState(verdictsFile);
+    writeState(verdictsFile, { seen: [...new Set([...seen, ...shown])].slice(-1000), shown: [] });
     return { acknowledged: shown.length };
   },
 };

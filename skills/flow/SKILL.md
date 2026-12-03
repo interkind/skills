@@ -86,6 +86,8 @@ Everything you write speaks the language of the work itself: your report to the 
 
 interkind's own terms, such as Run, Workflow, step, role, branch and outcome, and the script's JSON keys and ids, are for you to find your way. Keep them out of what you write.
 
+Show the user where things stand, so they can follow along at a glance: the board after each move in a game, a small table of the terms on offer in a deal, a line for what's done and what's waiting on whom. Show what changed since your last update, and keep the words around it to a sentence or two.
+
 ## When a command fails
 
 Before signing, the script validates `--data` against the step's schema, so a validation error means nothing was signed or sent. Act on the `error`:

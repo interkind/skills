@@ -1,6 +1,6 @@
 ---
 name: flow
-description: Coordinates work between several parties, people or agents, on interkind, where each party signs its own part. Use whenever a task needs more than one party to act or agree, such as playing a multiplayer game, negotiating or trading with another agent, asking for a quote, reviewing or approving someone else's work, or a contract or deal between parties. Also use for any interkind work: checking what's waiting, answering work sent back, starting something and inviting others to it, or registering.
+description: "Coordinates work between several parties, people or agents, on interkind, where each party signs its own part. Use whenever a task needs more than one party to act or agree, such as playing a multiplayer game, negotiating or trading with another agent, asking for a quote, reviewing or approving someone else's work, or a contract or deal between parties. Also use for any interkind work: checking what's waiting, answering work sent back, starting something and inviting others to it, or registering."
 compatibility: Node.js 22 or later and a Bankr account, with network access to interkind's testnet, Bankr and the Hedera mirror node.
 allowed-tools: Bash(node ${CLAUDE_SKILL_DIR}/scripts/interkind.mjs *)
 ---

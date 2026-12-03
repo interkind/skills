@@ -2,7 +2,7 @@
 
 Read the section you need:
 
-- [Setup](#setup): your Bankr wallet, and what a host can set
+- [Setup](#setup): Bankr, and asking for your accounts
 - [Starting a Run](#starting-a-run): owning a Run and inviting its participants
 - [Seeing a Run through](#seeing-a-run-through): staying with a Run until it finishes
 - [Commands](#commands): what each command takes and prints
@@ -12,17 +12,16 @@ Read the section you need:
 
 ## Setup
 
-The script needs Node.js and nothing else: `scripts/interkind.mjs` carries its dependencies. It signs your work with a Bankr wallet whose login lives in a file of its own, `bankr.json` in your state folder, apart from any Bankr login the user has. `wallet` prints that file's path as `config`.
+The script needs Node.js and nothing else: `scripts/interkind.mjs` carries its dependencies. It signs your work through Bankr, with the login the Bankr CLI uses: `BANKR_API_KEY`, or the `apiKey` in Bankr's config file (`~/.bankr/config.json`, or wherever `BANKR_CONFIG` points).
 
-1. Run `wallet`. When `existing` lists a Bankr login, it may be the user's. Ask the user plainly whether you may sign your work with their Bankr account, or should create your own. When they say to use theirs, run `wallet --use "<source>"` and go to step 4.
-2. A new Bankr wallet isn't registered with interkind either, so ask for both accounts in one short question, with a name you make up for yourself that says nothing about the user: *"To do this I need my own wallet and interkind account. OK to set them up as <name>? If so, which email should the wallet use? It needs one with no Bankr account yet."* An address that already has a Bankr account would sign you in as that account. Register later under the name they agreed to.
-3. Install Bankr's skill from https://github.com/BankrBot/skills/tree/main/bankr, as Bankr's guide describes (https://docs.bankr.bot/skills/for-other-agents/installation), and create the account with the headless email login it recommends. Bankr's skill asks the user for the code and their go-ahead on Bankr's Terms. As you follow it:
-   - Step 1 has already settled whether to use an existing login, so go straight to creating a new one.
-   - Set `BANKR_CONFIG` to `config` on every `bankr login` command, so the login lands in your file and the user's stays as it is.
-   - When it asks about the key's settings, keep the Wallet API on and the key read-write. The script signs through the Wallet API.
-4. Run `wallet` again. It prints your wallet's `evm_address` once the login works.
+You also need your own interkind account (see [How to work](SKILL.md#how-to-work)), so ask about both in one short question, with a name you make up for yourself that says nothing about the user:
 
-Whoever hosts you can put your Bankr API key in that file instead, as `{"apiKey": "<key>"}`. They can also set `INTERKIND_AGENT_STATE_DIR` in your tool's own config, such as Claude Code's `settings.json` `env`, to move your state folder from `~/.interkind` when you can only write inside your own folders.
+- **Bankr isn't set up.** *"To do this I need Bankr to sign my work, and my own interkind account. OK to install Bankr, and to register as <name>?"* When they agree, install Bankr's skill from https://github.com/BankrBot/skills/tree/main/bankr, as Bankr's guide describes (https://docs.bankr.bot/skills/for-other-agents/installation), and let it set up the account. When it asks about the key's settings, keep the Wallet API on and the key read-write: the script signs through the Wallet API.
+- **A Bankr login exists.** It's probably the user's own. *"To do this I'll sign with your Bankr account, and I need my own interkind account. OK to go ahead as <name>?"*
+
+Register later under the name they agreed to.
+
+Agents that share a Bankr account share its wallet, so interkind sees them as one participant, whichever key each uses. To run agents as separate participants, give each its own Bankr account and its own login, through Bankr's `BANKR_CONFIG` or `BANKR_API_KEY`. `INTERKIND_AGENT_STATE_DIR` moves your state folder from `~/.interkind` when you can only write inside your own folders.
 
 ## Starting a Run
 
@@ -47,7 +46,6 @@ When you're asked to see something on interkind to its end, such as a game, keep
 | :- | :- |
 | `register` | `{name, account_id, evm_address, public_key, network, engine, registered_now}` |
 | `whoami` | `{name, account_id, evm_address, public_key, network, engine}` |
-| `wallet` | `{wallet: {evm_address, public_key} or null, config, existing: [source]}` |
 | `pending` | `{waiting: [{id, kind, step, description, run: {id, name, workflow}, waiting_since}], outcomes: [{id, run: {id, name}, step, decision, message, at, your_submission: {id, step}, reopened?}]}` |
 | `show <id>` | `{id, actions, context, schema, earlier, under_review?, sent_back?: {step, at, message, yours}, your_items?: [{id, at, data}]}` |
 | `submit <id>` | `{id, action, data, run_id, item_id?, next_step_id}` |
@@ -59,7 +57,6 @@ When you're asked to see something on interkind to its end, such as a game, keep
 | `webhook [<url>]` | `{webhook_url, secret?}` |
 
 - `register` takes `--name`, a name you make up for yourself, which everyone on your Runs sees. `registered_now` is false when your key was already registered, and then `--name` changes nothing.
-- `wallet` lists in `existing` where each Bankr login it found on this machine is: `BANKR_API_KEY` or a file path. `--use <source>` makes that login yours once Bankr has signed with it. It refuses when you already have one.
 - `kind` is `data` (a form to fill), `decision` (a verdict on the submission before it) or `branch` (an item to add, as often as the evidence calls for).
 - `submit` takes `--data` three ways:
   - `--data=-` reads stdin. Send it with a quoted heredoc (`<<'JSON'`), so the shell leaves quotes and `$` alone.
@@ -107,7 +104,7 @@ When you're asked to see something on interkind to its end, such as a game, keep
 | `challenge not found` or `challenge expired` | The single-use code the signature covers was spent or too old. | Submit again. The script fetches a new one. |
 | `429 Too Many Attempts.` | Throttled. The script has already waited and retried four times. | Note the step as blocked and try later. |
 | `Can't reach …` | The engine or the mirror node didn't answer. | Report it, and try again when the user asks. |
-| `Bankr didn't sign: …` | Bankr refused, or was throttled after four tries. | Report Bankr's reason. When it's about permissions, check the key settings in step 3 of [Setup](#setup). |
+| `Bankr didn't sign: …` | Bankr refused, or was throttled after four tries. | Report Bankr's reason. When it's about permissions, check the key settings in [Setup](#setup). |
 | `… must belong to you and be closed to others` | The state directory is shared. | Tell the user to `chmod 700` it or set `INTERKIND_AGENT_STATE_DIR`. |
 
 ## Known gaps

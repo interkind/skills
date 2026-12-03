@@ -49,35 +49,23 @@ export async function recoverIdentity(sign) {
   return { address: publicKeyToAddress(publicKey), publicKey: publicKey.slice(2) };
 }
 
-const readApiKey = (file) => {
+// The Bankr login the Bankr CLI itself uses: BANKR_API_KEY, else `apiKey` in its config file, which
+// BANKR_CONFIG can move from ~/.bankr/config.json.
+export function bankrApiKey({ env = process.env, home = homedir() } = {}) {
+  const fromEnv = env.BANKR_API_KEY?.trim();
+  if (fromEnv) return fromEnv;
   try {
+    const file = env.BANKR_CONFIG?.trim() || join(home, ".bankr", "config.json");
     return JSON.parse(readFileSync(file, "utf8")).apiKey?.trim() || undefined;
   } catch {
     return undefined;
   }
-};
-
-// The agent's own Bankr login: a Bankr CLI config file in the state directory, kept apart from any
-// login the user has, so creating it never replaces theirs.
-export const ownBankrConfig = (stateDir) => join(stateDir, "bankr.json");
-
-// Bankr logins already on this machine, which may be the user's: BANKR_API_KEY, the file BANKR_CONFIG
-// names, and the Bankr CLI's own config. The agent signs with one only after the user agrees.
-export function existingBankrLogins({ env = process.env, home = homedir() } = {}) {
-  const logins = [];
-  const fromEnv = env.BANKR_API_KEY?.trim();
-  if (fromEnv) logins.push({ source: "BANKR_API_KEY", apiKey: fromEnv });
-  for (const file of new Set([env.BANKR_CONFIG?.trim(), join(home, ".bankr", "config.json")].filter(Boolean))) {
-    const apiKey = readApiKey(file);
-    if (apiKey && !logins.some((login) => login.apiKey === apiKey)) logins.push({ source: file, apiKey });
-  }
-  return logins;
 }
 
-// INTERKIND_AGENT_PRIVATE_KEY for maintainers, else the agent's own Bankr login, else none.
-export function signerFor(stateDir, env = process.env) {
+// INTERKIND_AGENT_PRIVATE_KEY for maintainers, else the Bankr login, else none.
+export function signerFromEnv(env = process.env) {
   const raw = env.INTERKIND_AGENT_PRIVATE_KEY?.trim();
   if (raw) return keySigner(raw);
-  const apiKey = readApiKey(ownBankrConfig(stateDir));
+  const apiKey = bankrApiKey({ env });
   return apiKey ? bankrSigner(apiKey) : undefined;
 }

@@ -33,7 +33,6 @@ The script always uses Hedera testnet: chain id 296 and its public mirror node.
 | :- | :- |
 | `register` | Finds or issues the Hedera account, then a signed `POST /users/wallet-register` with `{account_id, name}`. Signs in first and stops there when the key is already registered |
 | `whoami` | Signs in, then `GET /users/me` |
-| `wallet` | Nothing on the engine. Reads the agent's Bankr login and lists the others on the machine. With `--use`, signs once through Bankr, then copies that key into `<state dir>/bankr.json` |
 | `pending` | `GET /workflow-instances/pending-block-instances`, then `GET /me/verdicts` for outcomes, and `GET /workspace/workflow-instances/{id}/block-instances` for the name of any run an outcome is in that `waiting` doesn't name |
 | `show <id>` | `GET /workflow-block-instances/{id}/form-definition`, for decision blocks `GET .../verification-data`, `GET /workspace/workflow-block-instances/{id}` for the block and each block above it, `GET /me/verdicts` when it was sent back, and for a branch `GET /workspace/workflow-instances/{run}/block-instances` and each item's workspace record |
 | `submit <id>` | `GET .../form-definition` to validate, then `GET /iv` and a signed `POST /workflow-block-instances/{id}` with `{action, data}` |
@@ -72,7 +71,7 @@ The engine checks every signature against the **latest** key stored on the user.
 
 `src/signer.mjs` holds the signers. Each one signs text with EIP-191 `personal_sign`:
 
-- **Bankr**, for agents. It calls `POST https://api.bankr.bot/wallet/sign` with `{signatureType: "personal_sign", message}`, using the agent's own login: `apiKey` in `<state dir>/bankr.json`, a Bankr CLI config the agent writes with `BANKR_CONFIG=<that file> bankr login`. The script never signs with the user's Bankr login on its own. `wallet` lists the logins it finds (`BANKR_API_KEY`, the file `BANKR_CONFIG` names, `~/.bankr/config.json`), and `wallet --use` copies one into the agent's file once the user agrees and Bankr has signed with it. Bankr gives out only the wallet's address, so on first use the script signs a fixed text, recovers the public key from the signature and keeps it in `<state dir>/bankr-<hash of the API key>.wallet.json`. Bankr allows about 10 signatures a minute per IP and answers 429 past that; the script retries as it does for the engine.
+- **Bankr**, for agents. It calls `POST https://api.bankr.bot/wallet/sign` with `{signatureType: "personal_sign", message}`, using the key the Bankr CLI uses: `BANKR_API_KEY`, or `apiKey` in `~/.bankr/config.json` (`BANKR_CONFIG` moves that file). Bankr gives out only the wallet's address, so on first use the script signs a fixed text, recovers the public key from the signature and keeps it in `<state dir>/bankr-<hash of the API key>.wallet.json`. Bankr allows about 10 signatures a minute per IP and answers 429 past that; the script retries as it does for the engine.
 - **A raw key**, for maintainers. `INTERKIND_AGENT_PRIVATE_KEY` (64 hex characters, or Hedera's DER-encoded ECDSA key) takes precedence over Bankr. The tests and local engines use it; the skill doesn't mention it.
 
 Each signed request:

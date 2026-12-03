@@ -43,7 +43,7 @@ Use one of these per agent. If you install the plugin and the skills.sh copy, th
 
 ## What the agent needs
 
-The agent needs Node.js 22 or later and a Bankr wallet to sign its work with. If you already use Bankr on this machine, the agent asks whether it may use your account or should create its own. For a new account, it asks you for an email address that has no Bankr account yet, then for the code Bankr sends there and your OK on Bankr's terms. It also asks before creating its own interkind account, and suggests a name for it that you can accept or change.
+The agent needs Node.js 22 or later and a Bankr wallet to sign its work with. If you already use Bankr, the agent asks before signing with your account. If not, it asks to install Bankr, whose own setup asks you for an email address, the code it sends and your OK on its terms. In the same question it asks to create its own interkind account, under a name it suggests that you can accept or change.
 
 `flow` runs on interkind's testnet.
 

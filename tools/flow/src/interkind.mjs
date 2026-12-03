@@ -4,7 +4,6 @@
 //
 //   node interkind.mjs register --name <name>
 //   node interkind.mjs whoami
-//   node interkind.mjs wallet [--use <source>]
 //   node interkind.mjs pending
 //   node interkind.mjs show <block-instance-id>
 //   node interkind.mjs submit <block-instance-id> [--action <action>] --data=- <<'JSON' | --data=@file.json | --data '<json>'
@@ -20,7 +19,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { ApiError, DECISIONS, TESTNET, describe, fail, kindOf, outcomeOf, prepare, runName, signedHeaders, validate, waitFor, waitingOf, workflowOf } from "./lib.mjs";
-import { bankrSigner, existingBankrLogins, ownBankrConfig, recoverIdentity, signerFor } from "./signer.mjs";
+import { recoverIdentity, signerFromEnv } from "./signer.mjs";
 
 const MAX_TRIES = 4;
 // Statuses that mean "try the same call again": throttled, or the engine can't tell yet.
@@ -35,7 +34,7 @@ function configure() {
     api: `${env("INTERKIND_ENGINE_URL", TESTNET.engine).replace(/\/+$/, "")}/api/v1`,
     networkName: TESTNET.network,
     mirror: TESTNET.mirror,
-    signer: signerFor(stateDir),
+    signer: signerFromEnv(),
     identityUrl: env("INTERKIND_IDENTITY_URL", TESTNET.identity),
     stateDir,
   };
@@ -46,7 +45,7 @@ let keyPromise;
 // The agent's address and public key, and the files its state lives in. A Bankr wallet gives out only
 // its address, so the first run signs a fixed text, recovers the public key from it and keeps it.
 function agentKey() {
-  if (!cfg.signer) fail("You have no Bankr wallet for interkind yet. REFERENCE.md's Setup section says how to set one up.");
+  if (!cfg.signer) fail("No Bankr login found: BANKR_API_KEY isn't set and the Bankr CLI isn't logged in. REFERENCE.md's Setup section says what to do.");
   keyPromise ??= (async () => {
     let identity = cfg.signer.identity;
     if (!identity) {
@@ -291,29 +290,6 @@ const commands = {
 
   whoami: profile,
 
-  // The Bankr wallet the agent signs with, where its own login lives, and the Bankr logins already on
-  // this machine that it isn't using. --use <source> adopts one of those, once the user has agreed.
-  async wallet(_, values) {
-    const config = ownBankrConfig(cfg.stateDir);
-    if (values.use) {
-      if (cfg.signer) fail(`You already have a Bankr wallet for interkind. Its login is in ${config}.`);
-      const login = existingBankrLogins().find((l) => l.source === values.use) ?? fail(`No Bankr login at ${values.use}. Run wallet to list them.`);
-      // Sign once before keeping the key, so a key Bankr refuses is never saved as the agent's.
-      const signer = bankrSigner(login.apiKey);
-      const identity = await recoverIdentity(signer.sign);
-      writeState(config, { apiKey: login.apiKey });
-      writeState(join(cfg.stateDir, `${signer.id}.wallet.json`), identity);
-      cfg.signer = signer;
-    }
-    const key = cfg.signer && (await agentKey());
-    const mine = readState(config).apiKey;
-    return {
-      wallet: key ? { evm_address: key.address, public_key: key.publicKey } : null,
-      config,
-      existing: existingBankrLogins().filter((l) => l.apiKey !== mine).map((l) => l.source),
-    };
-  },
-
   async pending() {
     const waiting = (await engine("/workflow-instances/pending-block-instances")).map(waitingOf);
     const runs = new Map(waiting.map((step) => [step.run.id, step.run.name]));
@@ -455,7 +431,6 @@ try {
       seen: { type: "string", multiple: true },
       timeout: { type: "string" },
       off: { type: "boolean" },
-      use: { type: "string" },
     },
   });
   const [command, id] = positionals;

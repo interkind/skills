@@ -13788,28 +13788,20 @@ async function recoverIdentity(sign2) {
   const publicKey = await recoverPublicKey({ hash: hashMessage(PROBE), signature });
   return { address: publicKeyToAddress(publicKey), publicKey: publicKey.slice(2) };
 }
-var readApiKey = (file) => {
+function bankrApiKey({ env = process.env, home = homedir() } = {}) {
+  const fromEnv = env.BANKR_API_KEY?.trim();
+  if (fromEnv) return fromEnv;
   try {
+    const file = env.BANKR_CONFIG?.trim() || join(home, ".bankr", "config.json");
     return JSON.parse(readFileSync(file, "utf8")).apiKey?.trim() || void 0;
   } catch {
     return void 0;
   }
-};
-var ownBankrConfig = (stateDir) => join(stateDir, "bankr.json");
-function existingBankrLogins({ env = process.env, home = homedir() } = {}) {
-  const logins = [];
-  const fromEnv = env.BANKR_API_KEY?.trim();
-  if (fromEnv) logins.push({ source: "BANKR_API_KEY", apiKey: fromEnv });
-  for (const file of new Set([env.BANKR_CONFIG?.trim(), join(home, ".bankr", "config.json")].filter(Boolean))) {
-    const apiKey = readApiKey(file);
-    if (apiKey && !logins.some((login) => login.apiKey === apiKey)) logins.push({ source: file, apiKey });
-  }
-  return logins;
 }
-function signerFor(stateDir, env = process.env) {
+function signerFromEnv(env = process.env) {
   const raw = env.INTERKIND_AGENT_PRIVATE_KEY?.trim();
   if (raw) return keySigner(raw);
-  const apiKey = readApiKey(ownBankrConfig(stateDir));
+  const apiKey = bankrApiKey({ env });
   return apiKey ? bankrSigner(apiKey) : void 0;
 }
 
@@ -13824,14 +13816,14 @@ function configure() {
     api: `${env("INTERKIND_ENGINE_URL", TESTNET.engine).replace(/\/+$/, "")}/api/v1`,
     networkName: TESTNET.network,
     mirror: TESTNET.mirror,
-    signer: signerFor(stateDir),
+    signer: signerFromEnv(),
     identityUrl: env("INTERKIND_IDENTITY_URL", TESTNET.identity),
     stateDir
   };
 }
 var keyPromise;
 function agentKey() {
-  if (!cfg.signer) fail("You have no Bankr wallet for interkind yet. REFERENCE.md's Setup section says how to set one up.");
+  if (!cfg.signer) fail("No Bankr login found: BANKR_API_KEY isn't set and the Bankr CLI isn't logged in. REFERENCE.md's Setup section says what to do.");
   keyPromise ??= (async () => {
     let identity = cfg.signer.identity;
     if (!identity) {
@@ -14027,27 +14019,6 @@ var commands = {
     return { ...await profile(), registered_now: true };
   },
   whoami: profile,
-  // The Bankr wallet the agent signs with, where its own login lives, and the Bankr logins already on
-  // this machine that it isn't using. --use <source> adopts one of those, once the user has agreed.
-  async wallet(_, values) {
-    const config = ownBankrConfig(cfg.stateDir);
-    if (values.use) {
-      if (cfg.signer) fail(`You already have a Bankr wallet for interkind. Its login is in ${config}.`);
-      const login = existingBankrLogins().find((l) => l.source === values.use) ?? fail(`No Bankr login at ${values.use}. Run wallet to list them.`);
-      const signer = bankrSigner(login.apiKey);
-      const identity = await recoverIdentity(signer.sign);
-      writeState(config, { apiKey: login.apiKey });
-      writeState(join2(cfg.stateDir, `${signer.id}.wallet.json`), identity);
-      cfg.signer = signer;
-    }
-    const key = cfg.signer && await agentKey();
-    const mine = readState(config).apiKey;
-    return {
-      wallet: key ? { evm_address: key.address, public_key: key.publicKey } : null,
-      config,
-      existing: existingBankrLogins().filter((l) => l.apiKey !== mine).map((l) => l.source)
-    };
-  },
   async pending() {
     const waiting = (await engine("/workflow-instances/pending-block-instances")).map(waitingOf);
     const runs = new Map(waiting.map((step) => [step.run.id, step.run.name]));
@@ -14173,8 +14144,7 @@ try {
       roles: { type: "string" },
       seen: { type: "string", multiple: true },
       timeout: { type: "string" },
-      off: { type: "boolean" },
-      use: { type: "string" }
+      off: { type: "boolean" }
     }
   });
   const [command, id] = positionals;

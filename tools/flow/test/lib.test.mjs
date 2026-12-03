@@ -7,7 +7,7 @@ import { describe as describeStep, outcomeOf, parsePrivateKey, prepare, signedHe
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bankrSigner, existingBankrLogins, keySigner, ownBankrConfig, recoverIdentity, signerFor } from "../src/signer.mjs";
+import { bankrApiKey, bankrSigner, keySigner, recoverIdentity, signerFromEnv } from "../src/signer.mjs";
 
 const KEY = "0x4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318";
 
@@ -115,23 +115,23 @@ test("bankrSigner reports Bankr's refusal and keeps its status for retries", asy
   await assert.rejects(bankrSigner("bk_test").sign("hello"), (error) => error.status === 429 && error.retryAfter === "6" && /Bankr didn't sign: Rate limited/.test(error.message));
 });
 
-test("signerFor signs with the agent's own Bankr login and never picks up the user's", () => {
-  const stateDir = mkdtempSync(join(tmpdir(), "interkind-"));
-  assert.equal(signerFor(stateDir, { BANKR_API_KEY: "bk_users" }), undefined);
-  writeFileSync(ownBankrConfig(stateDir), JSON.stringify({ apiKey: "bk_agents" }));
-  assert.match(signerFor(stateDir, {}).id, /^bankr-/);
-  assert.deepEqual(signerFor(stateDir, { INTERKIND_AGENT_PRIVATE_KEY: KEY }).identity, keySigner(KEY).identity);
-});
-
-test("existingBankrLogins lists each Bankr key on the machine once, by where it was found", () => {
+test("bankrApiKey reads the login the Bankr CLI uses: BANKR_API_KEY, then its config file", () => {
   const home = mkdtempSync(join(tmpdir(), "home-"));
+  assert.equal(bankrApiKey({ env: {}, home }), undefined);
   mkdirSync(join(home, ".bankr"));
   writeFileSync(join(home, ".bankr", "config.json"), JSON.stringify({ apiKey: "bk_cli" }));
-  const elsewhere = join(home, "other.json");
-  writeFileSync(elsewhere, JSON.stringify({ apiKey: "bk_env" }));
-  const logins = existingBankrLogins({ env: { BANKR_API_KEY: "bk_env", BANKR_CONFIG: elsewhere }, home });
-  assert.deepEqual(logins.map((l) => l.source), ["BANKR_API_KEY", join(home, ".bankr", "config.json")]);
-  assert.deepEqual(existingBankrLogins({ env: {}, home: mkdtempSync(join(tmpdir(), "empty-")) }), []);
+  assert.equal(bankrApiKey({ env: {}, home }), "bk_cli");
+  const moved = join(home, "agent.json");
+  writeFileSync(moved, JSON.stringify({ apiKey: "bk_moved" }));
+  assert.equal(bankrApiKey({ env: { BANKR_CONFIG: moved }, home }), "bk_moved");
+  assert.equal(bankrApiKey({ env: { BANKR_API_KEY: "bk_env", BANKR_CONFIG: moved }, home }), "bk_env");
+});
+
+test("signerFromEnv prefers a maintainer's raw key, then Bankr, else none", () => {
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  assert.deepEqual(signerFromEnv({ INTERKIND_AGENT_PRIVATE_KEY: KEY, BANKR_API_KEY: "bk_env" }).identity, keySigner(KEY).identity);
+  assert.match(signerFromEnv({ BANKR_API_KEY: "bk_env" }).id, /^bankr-/);
+  assert.equal(signerFromEnv({ BANKR_CONFIG: join(home, "missing.json") }), undefined);
 });
 
 test("describe names a data step's values in the Run's words", () => {

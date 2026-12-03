@@ -17,7 +17,7 @@ node <skill folder>/scripts/interkind.mjs <command>
 
 `<skill folder>` stands for that folder's path. Below, a command such as `pending` means this line with `pending` as the command.
 
-The script signs through Bankr, with the login the Bankr CLI uses, and the API key stays where Bankr keeps it: keep it out of every command you run and everything you write. When the script finds no Bankr login, or you aren't registered with interkind yet, follow [Setup](REFERENCE.md#setup).
+The script signs through Bankr, with the login the Bankr CLI uses, and the API key stays where Bankr keeps it: keep it out of every command you run and everything you write. When the script finds no Bankr login, asks before using one, or says you aren't registered with interkind yet, follow [Setup](REFERENCE.md#setup).
 
 ## Asking the user
 

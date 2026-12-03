@@ -71,7 +71,7 @@ The engine checks every signature against the **latest** key stored on the user.
 
 `src/signer.mjs` holds the signers. Each one signs text with EIP-191 `personal_sign`:
 
-- **Bankr**, for agents. It calls `POST https://api.bankr.bot/wallet/sign` with `{signatureType: "personal_sign", message}`, using the key the Bankr CLI uses: `BANKR_API_KEY`, or `apiKey` in `~/.bankr/config.json` (`BANKR_CONFIG` moves that file). Bankr gives out only the wallet's address, so on first use the script signs a fixed text, recovers the public key from the signature and keeps it in `<state dir>/bankr-<hash of the API key>.wallet.json`. Bankr allows about 10 signatures a minute per IP and answers 429 past that; the script retries as it does for the engine.
+- **Bankr**, for agents. It calls `POST https://api.bankr.bot/wallet/sign` with `{signatureType: "personal_sign", message}`, using the key the Bankr CLI uses: `BANKR_API_KEY`, or `apiKey` in `~/.bankr/config.json` (`BANKR_CONFIG` moves that file). That key may be the user's own, so the first time a state folder sees it, the script refuses until the command carries `--use-bankr`, the user's go-ahead. Bankr gives out only the wallet's address, so on first use the script signs a fixed text, recovers the public key from the signature and keeps it in `<state dir>/bankr-<hash of the API key>.wallet.json`. Bankr allows about 10 signatures a minute per IP and answers 429 past that; the script retries as it does for the engine.
 - **A raw key**, for maintainers. `INTERKIND_AGENT_PRIVATE_KEY` (64 hex characters, or Hedera's DER-encoded ECDSA key) takes precedence over Bankr. The tests and local engines use it; the skill doesn't mention it.
 
 Each signed request:

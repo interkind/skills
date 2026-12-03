@@ -44,6 +44,8 @@ let keyPromise;
 
 // The agent's address and public key, and the files its state lives in. A Bankr wallet gives out only
 // its address, so the first run signs a fixed text, recovers the public key from it and keeps it.
+// A Bankr login may be the user's own, so the first run waits for --use-bankr, their go-ahead. The
+// kept public key then shows it was allowed.
 function agentKey() {
   if (!cfg.signer) fail("No Bankr login found: BANKR_API_KEY isn't set and the Bankr CLI isn't logged in. REFERENCE.md's Setup section says what to do.");
   keyPromise ??= (async () => {
@@ -51,6 +53,7 @@ function agentKey() {
     if (!identity) {
       const cached = join(cfg.stateDir, `${cfg.signer.id}.wallet.json`);
       identity = readState(cached);
+      if (!identity.publicKey && !cfg.useBankr) fail("Found a Bankr login that hasn't signed for interkind here before, and it may be the user's. REFERENCE.md's Setup section says what to ask; with their go-ahead, run the command again with --use-bankr.");
       if (!identity.publicKey) writeState(cached, (identity = await recoverIdentity(cfg.signer.sign)));
     }
     const stateId = createHash("sha256").update(`${cfg.api}\n${identity.publicKey}`).digest("hex").slice(0, 32);
@@ -431,12 +434,13 @@ try {
       seen: { type: "string", multiple: true },
       timeout: { type: "string" },
       off: { type: "boolean" },
+      "use-bankr": { type: "boolean" },
     },
   });
   const [command, id] = positionals;
   const run = commands[command] ?? fail(`Unknown command "${command ?? ""}". Use one of: ${Object.keys(commands).join(", ")}.`);
   if (["show", "submit", "start", "invite", "wait"].includes(command) && !id) fail(`${command} needs an id.`);
-  cfg = configure();
+  cfg = { ...configure(), useBankr: Boolean(values["use-bankr"]) };
   console.log(JSON.stringify(await run(id, values), null, 2));
 } catch (error) {
   console.error(JSON.stringify({ error: error.message, status: error.status, details: error.details, retry_after: error.retryAfter }, null, 2));

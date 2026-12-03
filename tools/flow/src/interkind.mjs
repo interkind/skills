@@ -164,7 +164,7 @@ async function session({ fresh = false } = {}) {
     ({ token } = await signedPost(`${cfg.api}/users/login`, { account_id }));
   } catch (error) {
     if (!NOT_REGISTERED.test(error.message)) throw error;
-    const unregistered = new Error('You aren\'t registered with interkind yet. Ask the user whether you may create your own account, then run register --name "<a name you make up>".');
+    const unregistered = new Error('You aren\'t registered with interkind yet. In one short question, ask the user whether you may create your own account under a name you propose, then run register --name "<name>".');
     throw Object.assign(unregistered, { unregistered: true });
   }
   writeState(sessionFile, { account_id, token });

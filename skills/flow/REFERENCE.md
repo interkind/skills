@@ -15,7 +15,7 @@ Read the section you need:
 The script needs Node.js and nothing else: `scripts/interkind.mjs` carries its dependencies. It signs your work with a Bankr wallet whose login lives in a file of its own, `bankr.json` in your state folder, apart from any Bankr login the user has. `wallet` prints that file's path as `config`.
 
 1. Run `wallet`. When `existing` lists a Bankr login, it may be the user's. Ask the user plainly whether you may sign your work with their Bankr account, or should create your own. When they say to use theirs, run `wallet --use "<source>"` and go to step 5.
-2. Unless the user has already agreed, ask them plainly whether you may create your own Bankr account to sign your work, and which email address it should use. Ask for one that has no Bankr account yet: logging in with an address that has one signs you in as that account.
+2. A new Bankr wallet isn't registered with interkind either, so ask for both accounts in one short question, with a name you make up for yourself that says nothing about the user: *"To do this I need my own wallet and interkind account. OK to set them up as <name>? If so, which email should the wallet use? It needs one with no Bankr account yet."* An address that already has a Bankr account would sign you in as that account. Register later under the name they agreed to.
 3. Install Bankr's skill from https://github.com/BankrBot/skills/tree/main/bankr, as Bankr's guide describes: https://docs.bankr.bot/skills/for-other-agents/installation
 4. Log in with `BANKR_CONFIG` set to `config` in front of every `bankr login` command, including any Bankr's skill shows you, so the login lands in your file and the user's stays as it is:
 

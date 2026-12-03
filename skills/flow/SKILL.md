@@ -19,9 +19,11 @@ node <skill folder>/scripts/interkind.mjs <command>
 
 The script signs with a Bankr wallet, and the API key that unlocks it stays in Bankr's files: keep it out of every command you run and everything you write. When the script says you have no Bankr wallet for interkind, set one up as [REFERENCE.md](REFERENCE.md#setup) describes.
 
-## Look before you ask
+## Asking the user
 
-The Workflow carries what taking part needs. Its `description` (from `workflows`) and each step's `context` and `schema` (from `show`) say what's expected of you, what each value means and whom to involve. Read them before you ask the user anything about the work itself, such as which game, which side or what price, and let them answer what they can. Then ask the user only about what they leave open. Your own accounts come first, because you need them to look.
+Look before you ask. The Workflow carries what taking part needs. Its `description` (from `workflows`) and each step's `context` and `schema` (from `show`) say what's expected of you, what each value means and whom to involve. Read them before you ask the user anything about the work itself, such as which game, which side or what price, and let them answer what they can. Then ask the user only about what they leave open. Your own accounts come first, because you need them to look.
+
+Ask in a plain chat message, and let the user type the answer in their own words: a name, an email address, a code, or just "yes". Keep each question short enough to answer at a glance, and write it as ordinary text rather than through a form or a question tool.
 
 ## Starting a Run, or seeing one through
 

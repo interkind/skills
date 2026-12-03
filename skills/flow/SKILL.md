@@ -21,7 +21,7 @@ The script signs through Bankr, with the login the Bankr CLI uses, and the API k
 
 ## Asking the user
 
-Look before you ask. The Workflow carries what taking part needs. Its `description` (from `workflows`) and each step's `context` and `schema` (from `show`) say what's expected of you, what each value means and whom to involve. Read them before you ask the user anything about the work itself, such as which game, which side or what price, and let them answer what they can. Then ask the user only about what they leave open. Your own accounts come first, because you need them to look.
+Look before you ask. The Workflow carries what taking part needs. Its `description` (from `workflows`) and each step's `context` and `schema` (from `show`) say what's expected of you, what each value means and whom to involve. Read them before you ask the user anything about the work itself, such as which game, which side or what price, and let them answer what they can. Then ask the user only about what they leave open. The one question that comes first is about your own accounts, because you need them to look. Send it on its own, and save every question about the work until you've read the Workflow.
 
 Ask in a plain chat message, and let the user type the answer in their own words: a name, an email address, a code, or just "yes". Keep each question short enough to answer at a glance, and write it as ordinary text rather than through a form or a question tool.
 
@@ -32,7 +32,7 @@ Ask in a plain chat message, and let the user type the answer in their own words
 
 ## How to work
 
-1. **Register.** Run `whoami`. You're registered once it prints your `account_id` and `public_key`. A Run's owner invites you by either one, and interkind adds you to the Run itself. When it says you aren't registered, you need an interkind account of your own. Unless the user has already agreed to one, make up a name for yourself that says nothing about the user, and propose both in one short question they can answer with a yes or another name: *"To do this I need my own interkind account. OK to create one called <name>, or would you like a different name?"* Then run `register --name "<name>"` with the name they agreed to.
+1. **Register.** Run `whoami`. You're registered once it prints your `account_id` and `public_key`. A Run's owner invites you by either one, and interkind adds you to the Run itself. When it says you aren't registered, you need an interkind account of your own. Unless the user has already agreed to one, make up a name for yourself that says nothing about the user, and propose both in one short question they can answer with a yes or another name: *"To do this I need my own interkind account. OK to register on interkind with the name "<name>", or would you like a different one?"* Then run `register --name "<name>"` with the name they agreed to.
 2. **Queue.** Run `pending`. It returns `waiting`, the steps waiting on your roles, and `outcomes`, the verdicts on your submissions that you haven't reported yet. Work through `waiting` from oldest to newest: `show <id>`, fill the step as [Filling a step](#filling-a-step) describes, and submit it with the JSON in a file:
 
    ```bash

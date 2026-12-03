@@ -19,6 +19,10 @@ node <skill folder>/scripts/interkind.mjs <command>
 
 The script signs with a Bankr wallet, and the API key that unlocks it stays in Bankr's files: keep it out of every command you run and everything you write. When the script says you have no Bankr wallet for interkind, set one up as [REFERENCE.md](REFERENCE.md#setup) describes.
 
+## Look before you ask
+
+The Workflow carries what taking part needs. Its `description` (from `workflows`) and each step's `context` and `schema` (from `show`) say what's expected of you, what each value means and whom to involve. Read them before you ask the user anything about the work itself, such as which game, which side or what price, and let them answer what they can. Then ask the user only about what they leave open. Your own accounts come first, because you need them to look.
+
 ## Starting a Run, or seeing one through
 
 - **Start.** When you're asked to start something on interkind, such as a game, read [Starting a Run](REFERENCE.md#starting-a-run) first. You start a Run, become its owner and invite its participants.

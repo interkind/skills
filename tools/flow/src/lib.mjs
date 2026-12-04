@@ -127,6 +127,22 @@ export function describe(step) {
   return { ...base, by: who(proof?.user ?? validated?.user), at: proof?.created_at ?? validated?.created_at, data, fields };
 }
 
+// The steps that led to `parentId`, oldest first, from a run's blocks as the engine's include=history read
+// sends them, stopping at the root or start block. Only that step's own line. Null when the blocks don't
+// hold the whole line, so the caller reads the line step by step instead.
+export function lineOf(blocks, parentId) {
+  const byId = new Map(blocks.map((block) => [block.id, block]));
+  const steps = [];
+  while (parentId) {
+    const step = byId.get(parentId);
+    if (!step) return null;
+    if (["root", "start"].includes(kindOf(step))) break;
+    steps.unshift(describe(step));
+    parentId = step.parent_id;
+  }
+  return steps;
+}
+
 // A run's name. A run can be unnamed, and then its key names it.
 export const runName = (run) => run?.name ?? run?.key;
 

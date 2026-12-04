@@ -12604,6 +12604,18 @@ function describe(step) {
   const validated = latest(step.audit_logs, (log) => Number(log.audit_log_status_id) === 5);
   return { ...base, by: who(proof?.user ?? validated?.user), at: proof?.created_at ?? validated?.created_at, data, fields };
 }
+function lineOf(blocks, parentId) {
+  const byId = new Map(blocks.map((block) => [block.id, block]));
+  const steps = [];
+  while (parentId) {
+    const step = byId.get(parentId);
+    if (!step) return null;
+    if (["root", "start"].includes(kindOf(step))) break;
+    steps.unshift(describe(step));
+    parentId = step.parent_id;
+  }
+  return steps;
+}
 var runName = (run) => run?.name ?? run?.key;
 function waitingOf(row) {
   const kind = KINDS[row.latest_audit_log_status_id] ?? row.status?.status;
@@ -13950,9 +13962,15 @@ async function engine(path, { method = "GET", action, data, body } = {}) {
     }
   }
 }
-async function earlierSteps(parentId) {
+async function runHistory(runId) {
+  const { workflow_block_instances: blocks = [] } = await engine(`/workspace/workflow-instances/${runId}/block-instances?include=history`);
+  return blocks.every((block) => Array.isArray(block.audit_logs)) ? blocks : null;
+}
+async function earlierSteps(self, blocks) {
+  const line = blocks && lineOf(blocks, self.parent_id);
+  if (line) return line;
   const steps = [];
-  while (parentId) {
+  for (let parentId = self.parent_id; parentId; ) {
     const step = await engine(`/workspace/workflow-block-instances/${parentId}`);
     if (["root", "start"].includes(kindOf(step))) break;
     steps.unshift(describe(step));
@@ -13970,11 +13988,11 @@ async function untilReady(runId) {
   fail(`Run ${runId} was started but still isn't ready after 3 minutes. Check it again with pending shortly.`);
 }
 var list = (values = []) => values.flatMap((value) => value.split(",")).map((value) => value.trim()).filter(Boolean);
-async function yourItems(branch, me) {
-  const { workflow_block_instances: blocks = [] } = await runRecord(branch.workflow_instance_id);
+async function yourItems(branch, me, history) {
+  const blocks = history ?? (await runRecord(branch.workflow_instance_id)).workflow_block_instances ?? [];
   const items = [];
-  for (const { id } of blocks.filter((block) => block.parent_id === branch.id)) {
-    const item = describe(await engine(`/workspace/workflow-block-instances/${id}`));
+  for (const block of blocks.filter((b) => b.parent_id === branch.id)) {
+    const item = describe(history ? block : await engine(`/workspace/workflow-block-instances/${block.id}`));
     if (item.by?.account_id === me && item.data) items.push({ id: item.id, at: item.at, data: item.data });
   }
   return items.sort((a, b) => String(a.at).localeCompare(String(b.at)));
@@ -14030,7 +14048,8 @@ var commands = {
     const actions = definition.submit?.actions ?? ["submit"];
     const review = actions.some((action) => DECISIONS.includes(action)) ? await engine(`/workflow-block-instances/${id}/verification-data`) : void 0;
     const self = await engine(`/workspace/workflow-block-instances/${id}`);
-    const earlier = await earlierSteps(self.parent_id);
+    const history = await runHistory(self.workflow_instance_id);
+    const earlier = await earlierSteps(self, history);
     const reviewer = earlier.at(-1);
     const sentBack = reviewer?.decision === "modify";
     const yours = sentBack && (await verdicts()).some((v) => v.reopened_workflow_block_instance_id === id);
@@ -14043,7 +14062,7 @@ var commands = {
       earlier,
       under_review: review && { submitted_by: review.submitted_by, fields: review.fields, data: review.data },
       sent_back: sentBack ? { step: reviewer.step, at: reviewer.at, message: reviewer.message, yours } : void 0,
-      your_items: kindOf(self) === "branch" ? await yourItems(self, account_id) : void 0
+      your_items: kindOf(self) === "branch" ? await yourItems(self, account_id, history) : void 0
     };
   },
   async submit(id, values) {

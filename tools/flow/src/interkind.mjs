@@ -18,7 +18,7 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { ApiError, DECISIONS, TESTNET, describe, fail, kindOf, outcomeOf, prepare, runName, signedHeaders, validate, waitFor, waitingOf, workflowOf } from "./lib.mjs";
+import { ApiError, DECISIONS, TESTNET, describe, fail, kindOf, lineOf, outcomeOf, prepare, runName, signedHeaders, validate, waitFor, waitingOf, workflowOf } from "./lib.mjs";
 import { recoverIdentity, signerFromEnv } from "./signer.mjs";
 
 const MAX_TRIES = 4;
@@ -200,11 +200,21 @@ async function engine(path, { method = "GET", action, data, body } = {}) {
   }
 }
 
-// The steps that led to `parentId` and the block under it, oldest first, read through interkind's
-// workspace API. Only this step's own line: a branch's record holds none of its items.
-async function earlierSteps(parentId) {
+// Every block in a run with what was done on each, in one read. Null from an engine that predates
+// include=history, which sends the blocks without their audit logs.
+async function runHistory(runId) {
+  const { workflow_block_instances: blocks = [] } = await engine(`/workspace/workflow-instances/${runId}/block-instances?include=history`);
+  return blocks.every((block) => Array.isArray(block.audit_logs)) ? blocks : null;
+}
+
+// The steps that led to `self`, oldest first. Only its own line: a branch's record holds none of its
+// items. One read of the run when the engine offers it; otherwise one read per step, which a long run
+// makes slow.
+async function earlierSteps(self, blocks) {
+  const line = blocks && lineOf(blocks, self.parent_id);
+  if (line) return line;
   const steps = [];
-  while (parentId) {
+  for (let parentId = self.parent_id; parentId; ) {
     const step = await engine(`/workspace/workflow-block-instances/${parentId}`);
     if (["root", "start"].includes(kindOf(step))) break;
     steps.unshift(describe(step));
@@ -230,11 +240,11 @@ const list = (values = []) => values.flatMap((value) => value.split(",")).map((v
 
 // The items you've submitted to a branch, oldest first. Each item is a block straight under the branch.
 // The workspace API shows your own account_id and redacts everyone else's, so a match is yours.
-async function yourItems(branch, me) {
-  const { workflow_block_instances: blocks = [] } = await runRecord(branch.workflow_instance_id);
+async function yourItems(branch, me, history) {
+  const blocks = history ?? (await runRecord(branch.workflow_instance_id)).workflow_block_instances ?? [];
   const items = [];
-  for (const { id } of blocks.filter((block) => block.parent_id === branch.id)) {
-    const item = describe(await engine(`/workspace/workflow-block-instances/${id}`));
+  for (const block of blocks.filter((b) => b.parent_id === branch.id)) {
+    const item = describe(history ? block : await engine(`/workspace/workflow-block-instances/${block.id}`));
     if (item.by?.account_id === me && item.data) items.push({ id: item.id, at: item.at, data: item.data });
   }
   return items.sort((a, b) => String(a.at).localeCompare(String(b.at)));
@@ -306,7 +316,8 @@ const commands = {
       ? await engine(`/workflow-block-instances/${id}/verification-data`)
       : undefined;
     const self = await engine(`/workspace/workflow-block-instances/${id}`);
-    const earlier = await earlierSteps(self.parent_id);
+    const history = await runHistory(self.workflow_instance_id);
+    const earlier = await earlierSteps(self, history);
     // A block a decision sent back sits straight under that decision. Anyone with the role can take it,
     // and only the submitter's verdicts name the block a send-back reopened for them.
     const reviewer = earlier.at(-1);
@@ -321,7 +332,7 @@ const commands = {
       earlier,
       under_review: review && { submitted_by: review.submitted_by, fields: review.fields, data: review.data },
       sent_back: sentBack ? { step: reviewer.step, at: reviewer.at, message: reviewer.message, yours } : undefined,
-      your_items: kindOf(self) === "branch" ? await yourItems(self, account_id) : undefined,
+      your_items: kindOf(self) === "branch" ? await yourItems(self, account_id, history) : undefined,
     };
   },
 

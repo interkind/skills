@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createHash } from "node:crypto";
 import { recoverMessageAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { describe as describeStep, outcomeOf, parsePrivateKey, prepare, signedHeaders, signedText, validate, waitFor, waitingOf, workflowOf } from "../src/lib.mjs";
+import { describe as describeStep, lineOf, outcomeOf, parsePrivateKey, prepare, signedHeaders, signedText, validate, waitFor, waitingOf, workflowOf } from "../src/lib.mjs";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -163,6 +163,42 @@ test("describe takes a decision's newest verdict, whatever order the logs arrive
     ],
   };
   assert.deepEqual(describeStep(step), { id: 8, step: "Buyer review", kind: "decision", decision: "modify", message: "Lower, please", by: { id: 22, name: "Lumen", account_id: undefined }, at: "t2" });
+});
+
+// A run as the engine's include=history read sends it: the start block, a submission, then a ruling on it.
+const RUN = [
+  { id: "start", parent_id: "root", workflow_block: { name: "Start", block_type: { key: "start" } }, audit_logs: [] },
+  { id: "root", parent_id: null, workflow_block: { name: "Root", block_type: { key: "root" } }, audit_logs: [] },
+  {
+    id: "move",
+    parent_id: "start",
+    workflow_block: { name: "Move", block_type: { key: "data" } },
+    data_proofs: [{ id: 1, canonical_json: '{"move":"e4"}', created_at: "t1", user: { id: 21, name: "Berty" } }],
+    audit_logs: [],
+  },
+  {
+    id: "ruling",
+    parent_id: "move",
+    workflow_block: { name: "Ruling", block_type: { key: "decision" } },
+    audit_logs: [{ id: 3, audit_log_status_id: 15, message: "Counted", created_at: "t2", user: { id: 30, name: "Referee" } }],
+  },
+  // Another step's line, which this one's never reaches.
+  { id: "aside", parent_id: "start", workflow_block: { name: "Note", block_type: { key: "data" } }, audit_logs: [] },
+];
+
+test("lineOf builds a step's line from a run's blocks, oldest first, stopping at the start", () => {
+  assert.deepEqual(
+    lineOf(RUN, "ruling").map((s) => [s.id, s.step, s.data ?? s.decision]),
+    [
+      ["move", "Move", { move: "e4" }],
+      ["ruling", "Ruling", "modify"],
+    ],
+  );
+  assert.deepEqual(lineOf(RUN, "start"), []);
+});
+
+test("lineOf answers null when the run's blocks don't hold the whole line", () => {
+  assert.equal(lineOf(RUN.filter((s) => s.id !== "move"), "ruling"), null);
 });
 
 test("waitingOf and outcomeOf speak of steps and Runs by name", () => {

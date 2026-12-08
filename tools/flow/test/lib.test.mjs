@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
-import { recoverMessageAddress } from "viem";
+import { hashMessage, recoverMessageAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { describe as describeStep, lineOf, outcomeOf, parsePrivateKey, prepare, signedHeaders, signedText, validate, waitFor, waitingOf, webhookUrl, workflowOf } from "../src/lib.mjs";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { allowedUrl, checkIv, dataHash, describe as describeStep, lineOf, outcomeOf, parsePrivateKey, prepare, signedRequestText, signedText, validate, waitFor, waitingOf, webhookUrl, workflowOf } from "../src/lib.mjs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bankrApiKey, bankrSigner, keySigner, recoverIdentity, signerFromEnv } from "../src/signer.mjs";
+import { fileURLToPath } from "node:url";
+import { bankrApiKey, bankrSigner, checkedSignature, commandSigner, enrol, enrolCommand, keySigner, proofHeaders, readSignerConfig, resolveSigner, writeSignerConfig } from "../src/signer.mjs";
 
 const KEY = "0x4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318";
 
@@ -90,32 +91,134 @@ test("signedText is the iv and the SHA-256 of the canonical JSON, as the engine 
   assert.equal(signedText("iv", separators), `iv${createHash("sha256").update(canonical).digest("hex")}`);
 });
 
-test("signedHeaders personal_signs the signed text with the agent's key", async () => {
+const IV = "ab".repeat(32);
+const N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+const FIXTURE = fileURLToPath(new URL("../fixtures/signer.mjs", import.meta.url));
+const signatureOf = (headers) => `0x${Buffer.from(headers["X-Signature"], "base64").toString("hex")}`;
+
+test("proofHeaders personal_signs the iv and data hash with the agent's key", async () => {
   const signer = keySigner(KEY);
-  const headers = await signedHeaders(signer.sign, signer.identity.publicKey, "iv-123", { b: "two", a: 1.5, c: true });
+  const data = { b: "two", a: 1.5, c: true };
+  const headers = await proofHeaders({ signer, identity: signer.identity, url: "https://engine.example/api/v1/workflow-block-instances/7", data, action: "submit", challenge: { iv: IV } });
+  assert.equal(headers["X-IV"], IV);
   assert.equal(headers["X-Public-Key"], privateKeyToAccount(KEY).publicKey.slice(2));
   assert.equal(headers["X-Algorithm"], "ecdsa");
   assert.equal(headers["X-Chain-Id"], undefined);
-  const signature = `0x${Buffer.from(headers["X-Signature"], "base64").toString("hex")}`;
-  assert.equal(signature.length, 2 + 65 * 2);
-  assert.equal(await recoverMessageAddress({ message: signedText("iv-123", { a: 1.5, b: "two", c: true }), signature }), signer.identity.address);
+  assert.equal(headers["X-Signature-Format"], undefined);
+  assert.equal(signatureOf(headers).length, 2 + 65 * 2);
+  assert.equal(await recoverMessageAddress({ message: signedText(IV, { a: 1.5, b: "two", c: true }), signature: signatureOf(headers) }), signer.identity.address);
 });
 
-test("recoverIdentity finds a signer's public key from one signature", async () => {
+test("proofHeaders names the engine and the request once the engine's challenge says it takes that", async () => {
   const signer = keySigner(KEY);
-  assert.deepEqual(await recoverIdentity(signer.sign), signer.identity);
+  const data = { account_id: "0.0.5" };
+  const ask = { signer, identity: signer.identity, url: "https://engine.example/api/v1/users/login", data, named: true };
+  const named = await proofHeaders({ ...ask, challenge: { iv: IV, signature_formats: ["interkind-v1"] } });
+  assert.equal(named["X-Signature-Format"], "interkind-v1");
+  const message = `interkind signed request v1\naudience: https://engine.example\ntarget: POST /api/v1/users/login\ndata-sha256: ${dataHash(data)}\niv: ${IV}`;
+  assert.equal(await recoverMessageAddress({ message, signature: signatureOf(named) }), signer.identity.address);
+  // An engine that doesn't offer it yet still gets the older text, and a step submit always does.
+  const older = await proofHeaders({ ...ask, challenge: { iv: IV } });
+  assert.equal(older["X-Signature-Format"], undefined);
+  assert.equal(await recoverMessageAddress({ message: signedText(IV, data), signature: signatureOf(older) }), signer.identity.address);
+  const step = await proofHeaders({ ...ask, named: false, challenge: { iv: IV, signature_formats: ["interkind-v1"] } });
+  assert.equal(step["X-Signature-Format"], undefined);
 });
 
-test("bankrSigner asks Bankr's wallet API for a personal_sign", async (t) => {
+test("proofHeaders signs nothing when the iv isn't shaped like one", async () => {
+  const signed = [];
+  const signer = { sign: async (message) => signed.push(message) };
+  const identity = keySigner(KEY).identity;
+  for (const iv of [undefined, "", "iv-123", `example.com wants you to sign in with your Ethereum account:\n0x${"a".repeat(40)}`, IV.toUpperCase(), `${IV} `]) {
+    await assert.rejects(proofHeaders({ signer, identity, url: "https://engine.example/api/v1/users/login", data: {}, challenge: { iv } }), /doesn't look like one/, String(iv));
+  }
+  assert.deepEqual(signed, []);
+});
+
+test("checkIv knows the engine's iv and the ensure-account service's", () => {
+  const stamped = `${"0f".repeat(16)}.1796745600000.${"c3".repeat(32)}`;
+  assert.equal(checkIv(IV, "engine"), IV);
+  assert.equal(checkIv(stamped, "identity"), stamped);
+  assert.throws(() => checkIv(stamped, "engine"), /engine sent an iv/);
+  assert.throws(() => checkIv(IV, "identity"), /ensure-account service sent an iv/);
+});
+
+test("signedRequestText is the text the engine rebuilds, line for line", () => {
+  const fields = { audience: "https://engine.example", target: "POST /api/v1/workflow-block-instances/7", dataHash: "d".repeat(64), iv: IV };
+  assert.equal(signedRequestText({ ...fields, action: "approved" }), `interkind signed request v1\naudience: https://engine.example\ntarget: POST /api/v1/workflow-block-instances/7\naction: approved\ndata-sha256: ${"d".repeat(64)}\niv: ${IV}`);
+  assert.equal(signedRequestText(fields).split("\n").length, 5);
+  assert.throws(() => signedRequestText({ ...fields, action: "approved\niv: other" }), /can't be signed/);
+  assert.throws(() => signedRequestText({ ...fields, target: "POST /café" }), /printable ASCII/);
+});
+
+test("allowedUrl takes the testnet, this machine and engines the user listed, and nothing else", () => {
+  const allowed = ["https://test-os.dovu.earth", "https://sandbox-sign.interkind.ai/api/ensure-account"];
+  assert.equal(allowedUrl("https://test-os.dovu.earth", allowed, "X"), "https://test-os.dovu.earth");
+  assert.equal(allowedUrl("https://sandbox-sign.interkind.ai/api/ensure-account", allowed, "X"), "https://sandbox-sign.interkind.ai/api/ensure-account");
+  assert.equal(allowedUrl("http://localhost:8000", allowed, "X"), "http://localhost:8000");
+  assert.equal(allowedUrl("https://staging.example", [...allowed, "not a url", 7, "https://staging.example"], "X"), "https://staging.example");
+  for (const bad of ["https://evil.example", "http://test-os.dovu.earth", "https://test-os.dovu.earth.evil.example", "https://localhost.evil.example", "not a url"]) {
+    assert.throws(() => allowedUrl(bad, allowed, "INTERKIND_ENGINE_URL"), /INTERKIND_ENGINE_URL points at .* isn't an engine/, bad);
+  }
+});
+
+test("checkedSignature takes r||s||v, bare r and s, or DER, and sends one form", async () => {
+  const signer = keySigner(KEY);
+  const { signature } = await signer.sign("hello");
+  const [r, s] = [signature.slice(2, 66), signature.slice(66, 130)];
+  const der = (...parts) => {
+    const ints = parts.map((hex) => Buffer.from(parseInt(hex.slice(0, 2), 16) & 0x80 ? `00${hex}` : hex, "hex")).map((bytes) => Buffer.concat([Buffer.from([0x02, bytes.length]), bytes]));
+    return Buffer.concat([Buffer.from([0x30, ints[0].length + ints[1].length]), ...ints]).toString("hex");
+  };
+  for (const answer of [{ signature }, { signature: `0x${r}${s}` }, { r: `0x${r}`, s: `0x${s}` }, { r: `0x${r}`, s: `0x${s}`, v: parseInt(signature.slice(130), 16) - 27 }, { der: der(r, s) }]) {
+    assert.equal(await checkedSignature(answer, "hello", signer.identity.publicKey), signature, JSON.stringify(answer));
+  }
+  // A high s is the same signature written the other way. It goes out in the low form.
+  const high = (N - BigInt(`0x${s}`)).toString(16).padStart(64, "0");
+  const flipped = (parseInt(signature.slice(130), 16) === 27 ? 28 : 27).toString(16);
+  assert.equal(await checkedSignature({ signature: `0x${r}${high}${flipped}` }, "hello", signer.identity.publicKey), signature);
+  assert.equal(await checkedSignature({ der: der(r, high) }, "hello", signer.identity.publicKey), signature);
+});
+
+test("checkedSignature stops a signature from any key but the enrolled one", async () => {
+  const signer = keySigner(KEY);
+  const other = keySigner(`0x${"11".repeat(32)}`);
+  await assert.rejects(checkedSignature(await other.sign("hello"), "hello", signer.identity.publicKey), /another key/);
+  await assert.rejects(checkedSignature(await signer.sign("hello"), "other text", signer.identity.publicKey), /another key/);
+  for (const junk of [{}, { signature: "0x1234" }, { r: "0x0", s: "0x1" }, { der: "3000" }, { signature: `0x${"00".repeat(64)}1b` }]) {
+    await assert.rejects(checkedSignature(junk, "hello", signer.identity.publicKey), Error, JSON.stringify(junk));
+  }
+});
+
+test("enrol finds a signer's public key, in two signatures when the signer doesn't say which key signed", async () => {
+  const signer = keySigner(KEY);
+  let asked = 0;
+  const counted = (shape) => async (message) => (asked++, shape(await signer.sign(message)));
+  assert.deepEqual(await enrol(counted((answer) => answer)), signer.identity);
+  assert.equal(asked, 1);
+  asked = 0;
+  assert.deepEqual(await enrol(counted(({ signature }) => ({ r: `0x${signature.slice(2, 66)}`, s: `0x${signature.slice(66, 130)}` }))), signer.identity);
+  assert.equal(asked, 2);
+});
+
+test("enrol refuses a signer whose signatures don't recover to the address it names, as a contract wallet's don't", async () => {
+  const signer = keySigner(KEY);
+  await assert.rejects(enrol(async (message) => ({ ...(await signer.sign(message)), address: `0x${"12".repeat(20)}` })), /contract wallet/);
+});
+
+test("bankrSigner asks Bankr's wallet API for a personal_sign, and gives up after 30 s", async (t) => {
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
     calls.push({ url, init });
     return new Response(JSON.stringify({ success: true, signature: "0xabc", signer: "0x1", signatureType: "personal_sign" }));
   });
-  assert.equal(await bankrSigner("bk_test").sign("hello"), "0xabc");
+  assert.deepEqual(await bankrSigner("bk_test").sign("hello"), { signature: "0xabc", address: "0x1" });
   assert.equal(calls[0].url, "https://api.bankr.bot/wallet/sign");
   assert.equal(calls[0].init.headers["X-API-Key"], "bk_test");
+  assert.ok(calls[0].init.signal instanceof AbortSignal);
   assert.deepEqual(JSON.parse(calls[0].init.body), { signatureType: "personal_sign", message: "hello" });
+  t.mock.method(globalThis, "fetch", async () => Promise.reject(Object.assign(new Error("aborted"), { name: "TimeoutError" })));
+  await assert.rejects(bankrSigner("bk_test").sign("hello"), /Bankr didn't answer in 30 s/);
 });
 
 test("bankrSigner reports Bankr's refusal and keeps its status for retries", async (t) => {
@@ -135,11 +238,110 @@ test("bankrApiKey reads the login the Bankr CLI uses: BANKR_API_KEY, then its co
   assert.equal(bankrApiKey({ env: { BANKR_API_KEY: "bk_env", BANKR_CONFIG: moved }, home }), "bk_env");
 });
 
-test("signerFromEnv prefers a maintainer's raw key, then Bankr, else none", () => {
+test("resolveSigner goes by the signer file, and without one by a maintainer's raw key, then Bankr", () => {
   const home = mkdtempSync(join(tmpdir(), "home-"));
-  assert.deepEqual(signerFromEnv({ INTERKIND_AGENT_PRIVATE_KEY: KEY, BANKR_API_KEY: "bk_env" }).identity, keySigner(KEY).identity);
-  assert.match(signerFromEnv({ BANKR_API_KEY: "bk_env" }).id, /^bankr-/);
-  assert.equal(signerFromEnv({ BANKR_CONFIG: join(home, "missing.json") }), undefined);
+  const none = { BANKR_CONFIG: join(home, "missing.json") };
+  assert.deepEqual(resolveSigner({ env: { ...none, INTERKIND_AGENT_PRIVATE_KEY: KEY, BANKR_API_KEY: "bk_env" } }).identity, keySigner(KEY).identity);
+  assert.match(resolveSigner({ env: { BANKR_API_KEY: "bk_env" } }).id, /^bankr-/);
+  assert.equal(resolveSigner({ env: none }), undefined);
+  // The file decides when there is one: no variable swaps the signer the user chose.
+  const everything = { INTERKIND_AGENT_PRIVATE_KEY: KEY, BANKR_API_KEY: "bk_env" };
+  assert.equal(resolveSigner({ env: everything, config: { signer: "command", command: [FIXTURE] }, home }).kind, "command");
+  assert.equal(resolveSigner({ env: everything, config: { signer: "bankr" }, home }).kind, "bankr");
+  assert.equal(resolveSigner({ env: { ...none, INTERKIND_AGENT_PRIVATE_KEY: KEY }, config: { signer: "bankr" }, home }), undefined);
+});
+
+test("the signer file is read only when it and its folder are the user's alone", { skip: !process.getuid }, () => {
+  const dir = join(mkdtempSync(join(tmpdir(), "home-")), ".interkind");
+  assert.equal(readSignerConfig(dir), null);
+  writeSignerConfig(dir, { signer: "bankr", keys: { "bankr-1": { public_key: "04ab", address: "0x1" } } });
+  assert.deepEqual(readSignerConfig(dir), { version: 1, signer: "bankr", keys: { "bankr-1": { public_key: "04ab", address: "0x1" } } });
+  assert.equal(statMode(join(dir, "signer.json")), 0o600);
+  chmodSync(join(dir, "signer.json"), 0o666);
+  assert.throws(() => readSignerConfig(dir), /must not be writable by anyone else/);
+  chmodSync(join(dir, "signer.json"), 0o600);
+  chmodSync(dir, 0o777);
+  assert.throws(() => readSignerConfig(dir), /must not be writable by anyone else/);
+  chmodSync(dir, 0o700);
+  writeFileSync(join(dir, "signer.json"), "{");
+  assert.throws(() => readSignerConfig(dir), /isn't valid JSON/);
+  for (const unknown of [{}, { signer: "skill" }, { signer: "command" }, { signer: "command", command: "rm -rf" }, { signer: "command", command: [] }]) {
+    writeFileSync(join(dir, "signer.json"), JSON.stringify(unknown));
+    assert.throws(() => readSignerConfig(dir), /names no signer/, JSON.stringify(unknown));
+  }
+});
+
+const statMode = (file) => statSync(file).mode & 0o777;
+
+test("commandSigner hands the program one JSON request and reads its signature, in an environment of its own", async () => {
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  const log = join(home, "log.jsonl");
+  const signer = commandSigner({ command: [FIXTURE], env: { SIGNER_KEY: KEY, SIGNER_LOG: log } }, { home });
+  process.env.SECRET_IN_THE_AGENTS_ENVIRONMENT = "leak";
+  const identity = keySigner(KEY).identity;
+  const data = { account_id: "0.0.5" };
+  const headers = await proofHeaders({ signer, identity, url: "https://engine.example/api/v1/users/login", data, challenge: { iv: IV, signature_formats: ["interkind-v1"] }, named: true });
+  delete process.env.SECRET_IN_THE_AGENTS_ENVIRONMENT;
+  assert.equal(headers["X-Signature-Format"], "interkind-v1");
+  const [{ request, env, cwd }] = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  assert.deepEqual(env.filter((name) => !name.startsWith("__")), ["HOME", "PATH", "SIGNER_KEY", "SIGNER_LOG"]);
+  assert.equal(realpathSync(cwd), realpathSync(home));
+  assert.deepEqual(
+    { ...request, message: undefined, digest: undefined },
+    {
+      interkind_signer: 1,
+      op: "sign",
+      scheme: "eip191",
+      message: undefined,
+      digest: undefined,
+      format: "interkind-v1",
+      request: { audience: "https://engine.example", target: "POST /api/v1/users/login", data_sha256: dataHash(data), iv: IV },
+      data,
+      key: { public_key: identity.publicKey, address: identity.address },
+    },
+  );
+  assert.equal(request.digest, hashMessage(request.message));
+  assert.equal(await recoverMessageAddress({ message: request.message, signature: signatureOf(headers) }), identity.address);
+});
+
+test("commandSigner reports a refusal in plain text, and cuts off a program that hangs", async () => {
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  const sign = (settings) => commandSigner({ command: [FIXTURE], ...settings }, { home }).sign("hello");
+  await assert.rejects(sign({ env: { SIGNER_KEY: KEY, SIGNER_MODE: "denied" } }), (error) => error.status === undefined && error.message === "The signer didn't sign (denied): Not allowed  by policy");
+  await assert.rejects(sign({ env: { SIGNER_KEY: KEY, SIGNER_MODE: "hang" }, timeout_seconds: 1 }), /didn't answer in 1 s/);
+  await assert.rejects(sign({ env: {} }), /failed \(exit 1\) without an answer/);
+});
+
+test("commandSigner runs only a program that's still the one the user enrolled", { skip: !process.getuid }, async () => {
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  const program = join(home, "signer.mjs");
+  copyFileSync(FIXTURE, program);
+  chmodSync(program, 0o755);
+  const sign = (settings) => commandSigner({ command: [program], env: { SIGNER_KEY: KEY }, ...settings }, { home }).sign("hello");
+  assert.throws(() => commandSigner({ command: ["signer.mjs"] }, { home }).sign("hello"), /absolute path/);
+  assert.throws(() => sign({ sha256: "0".repeat(64) }), /has changed since it was enrolled/);
+  chmodSync(program, 0o777);
+  assert.throws(() => sign({}), /must not be writable by anyone else/);
+  assert.throws(() => commandSigner({ command: [join(home, "gone")] }, { home }).sign("hello"), /isn't there any more/);
+  assert.throws(() => commandSigner({ command: [home] }, { home }).sign("hello"), /must be a file/);
+});
+
+test("enrolCommand runs a program only after a yes, and keeps its key only after another", { skip: !process.getuid }, async () => {
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  const log = join(home, "log.jsonl");
+  const env = { SIGNER_KEY: KEY, SIGNER_LOG: log };
+  const asked = [];
+  const answers = (...list) => async (question) => (asked.push(question), list.shift());
+  await assert.rejects(enrolCommand({ program: FIXTURE, env, home, ask: answers("no") }), /Nothing was changed/);
+  assert.equal(existsSync(log), false);
+  assert.match(asked[0], /sha256 [0-9a-f]{64}/);
+  assert.ok(asked[0].includes(JSON.stringify([realpathSync(FIXTURE)])));
+  await assert.rejects(enrolCommand({ program: FIXTURE, env, home, ask: answers("yes", "") }), /Nothing was changed/);
+  const { settings, identity } = await enrolCommand({ program: FIXTURE, args: ["--profile", "agent"], env, pin: true, home, ask: answers("yes", "YES") });
+  assert.deepEqual(identity, keySigner(KEY).identity);
+  assert.ok(asked.at(-1).includes(identity.address));
+  assert.deepEqual(settings, { command: [realpathSync(FIXTURE), "--profile", "agent"], env, sha256: createHash("sha256").update(readFileSync(FIXTURE)).digest("hex") });
+  await assert.rejects(enrolCommand({ program: "signer.mjs", home, ask: answers("yes", "yes") }), /absolute path/);
 });
 
 test("describe names a data step's values in the Run's words", () => {

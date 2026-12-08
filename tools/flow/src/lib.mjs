@@ -37,9 +37,11 @@ export const fail = (message) => {
   throw new Error(message);
 };
 
+// This machine, where a local engine runs.
+const LOOPBACK = ["localhost", "127.0.0.1", "[::1]"];
+
 // interkind POSTs the step and run to a webhook, signed with its secret, so the URL must be https.
 // Plain http is for a local engine calling this machine.
-const LOOPBACK = ["localhost", "127.0.0.1", "[::1]"];
 export function webhookUrl(raw) {
   let url;
   try {
@@ -57,19 +59,43 @@ export function parsePrivateKey(raw) {
   return `0x${hex}`;
 }
 
-// What the engine and interkind's ensure-account service check a personal_sign signature against: the iv,
-// then the hex SHA-256 of the RFC 8785 canonical JSON of `data`. An iv is single use, even on failure.
-export const signedText = (iv, data) => iv + createHash("sha256").update(canonicalize(data)).digest("hex");
+// The hex SHA-256 of the RFC 8785 canonical JSON of `data`, which every signed text carries.
+export const dataHash = (data) => createHash("sha256").update(canonicalize(data)).digest("hex");
 
-// `sign` is a signer's sign(); `publicKey` the uncompressed 04… key the signature recovers to.
-export async function signedHeaders(sign, publicKey, iv, data) {
-  const signature = await sign(signedText(iv, data));
-  return {
-    "X-IV": iv,
-    "X-Signature": Buffer.from(signature.slice(2), "hex").toString("base64"),
-    "X-Public-Key": publicKey,
-    "X-Algorithm": "ecdsa",
+// The older signed text, which names nothing but the iv and the data: the ensure-account service and
+// step submits still take only this one. An iv is single use, even on failure.
+export const signedText = (iv, data) => iv + dataHash(data);
+
+// What an iv looks like from each service. The iv is the one part of a signed text the server chooses,
+// so it's held to its shape before anything is signed: all hex (and digits and dots from the
+// ensure-account service), which spells nothing another site would take for a message of its own.
+const IV_SHAPE = { engine: /^[0-9a-f]{32,128}$/, identity: /^[0-9a-f]{32}\.[0-9]{10,16}\.[0-9a-f]{64}$/ };
+export const checkIv = (iv, kind) => (typeof iv === "string" && IV_SHAPE[kind].test(iv) ? iv : fail(`The ${kind === "engine" ? "engine" : "ensure-account service"} sent an iv that doesn't look like one, so nothing was signed.`));
+
+// The signed text that names what it's for: the engine it's sent to, the request, the action and the
+// data. The engine builds the same text from its own address and the request it received, so a signature
+// made for one engine, route or action is no use on another, or anywhere else.
+export const SIGNED_REQUEST_V1 = "interkind-v1";
+export function signedRequestText({ audience, target, action, dataHash: hash, iv }) {
+  const lines = ["interkind signed request v1", `audience: ${audience}`, `target: ${target}`, ...(action ? [`action: ${action}`] : []), ...(hash ? [`data-sha256: ${hash}`] : []), `iv: ${iv}`];
+  if (action && !/^[A-Za-z0-9_.:-]{1,64}$/.test(action)) fail(`An action can't be signed with these characters: ${action}`);
+  if (lines.some((line) => /[^\x20-\x7E]/.test(line))) fail("A signed request can only hold printable ASCII.");
+  return lines.join("\n");
+}
+
+// The engines the script may talk to and sign for: interkind's testnet, this machine (a local engine),
+// and any the user listed in their signer file. The environment can pick among them and no further, so
+// a project's settings can't point the signer at a server of their own.
+export function allowedUrl(raw, allowed, name) {
+  const parse = (value) => {
+    try {
+      return new URL(value);
+    } catch {}
   };
+  const url = parse(raw);
+  const local = url && LOOPBACK.includes(url.hostname);
+  const listed = url?.protocol === "https:" && allowed.some((origin) => parse(origin)?.origin === url.origin);
+  return local || listed ? raw : fail(`${name} points at ${raw}, which isn't an engine this script may sign for. The user lists it under "engines" in their signer file to allow it.`);
 }
 
 // Makes `data` survive the engine's checks unchanged, and settles the action. The engine trims strings

@@ -10878,7 +10878,7 @@ function weierstrassPoints(opts) {
     return inRange(num2, _1n5, CURVE.n);
   }
   function normPrivateKeyToScalar(key) {
-    const { allowedPrivateKeyLengths: lengths, nByteLength, wrapPrivateKey, n: N } = CURVE;
+    const { allowedPrivateKeyLengths: lengths, nByteLength, wrapPrivateKey, n: N2 } = CURVE;
     if (lengths && typeof key !== "bigint") {
       if (isBytes2(key))
         key = bytesToHex2(key);
@@ -10893,8 +10893,8 @@ function weierstrassPoints(opts) {
       throw new Error("invalid private key, expected hex or " + nByteLength + " bytes, got " + typeof key);
     }
     if (wrapPrivateKey)
-      num2 = mod(num2, N);
-    aInRange("private key", num2, _1n5, N);
+      num2 = mod(num2, N2);
+    aInRange("private key", num2, _1n5, N2);
     return num2;
   }
   function aprjpoint(other) {
@@ -11132,8 +11132,8 @@ function weierstrassPoints(opts) {
      * an exposed private key e.g. sig verification, which works over *public* keys.
      */
     multiplyUnsafe(sc) {
-      const { endo: endo2, n: N } = CURVE;
-      aInRange("scalar", sc, _0n5, N);
+      const { endo: endo2, n: N2 } = CURVE;
+      aInRange("scalar", sc, _0n5, N2);
       const I = Point2.ZERO;
       if (sc === _0n5)
         return I;
@@ -11171,8 +11171,8 @@ function weierstrassPoints(opts) {
      * @returns New point
      */
     multiply(scalar) {
-      const { endo: endo2, n: N } = CURVE;
-      aInRange("scalar", scalar, _1n5, N);
+      const { endo: endo2, n: N2 } = CURVE;
+      aInRange("scalar", scalar, _1n5, N2);
       let point, fake;
       if (endo2) {
         const { k1neg, k1, k2neg, k2 } = endo2.splitScalar(scalar);
@@ -11473,7 +11473,7 @@ function weierstrass(curveDef) {
   function prepSig(msgHash, privateKey, opts = defaultSigOpts) {
     if (["recovered", "canonical"].some((k) => k in opts))
       throw new Error("sign() legacy options not supported");
-    const { hash, randomBytes: randomBytes2 } = CURVE;
+    const { hash, randomBytes: randomBytes3 } = CURVE;
     let { lowS, prehash, extraEntropy: ent } = opts;
     if (lowS == null)
       lowS = true;
@@ -11485,7 +11485,7 @@ function weierstrass(curveDef) {
     const d = normPrivateKeyToScalar(privateKey);
     const seedArgs = [int2octets(d), int2octets(h1int)];
     if (ent != null && ent !== false) {
-      const e = ent === true ? randomBytes2(Fp.BYTES) : ent;
+      const e = ent === true ? randomBytes3(Fp.BYTES) : ent;
       seedArgs.push(ensureBytes("extraEntropy", e));
     }
     const seed = concatBytes3(...seedArgs);
@@ -12507,9 +12507,10 @@ var init_chain = __esm({
 
 // src/interkind.mjs
 import { createHash as createHash3 } from "node:crypto";
-import { mkdirSync, readFileSync as readFileSync2, statSync, writeFileSync } from "node:fs";
-import { homedir as homedir2 } from "node:os";
+import { mkdirSync as mkdirSync2, readFileSync as readFileSync2, statSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { homedir as homedir2, userInfo } from "node:os";
 import { join as join2 } from "node:path";
+import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 
 // src/lib.mjs
@@ -12556,15 +12557,27 @@ function parsePrivateKey(raw) {
   if (!/^[0-9a-f]{64}$/.test(hex)) fail("INTERKIND_AGENT_PRIVATE_KEY must be a secp256k1 private key: 64 hex characters, or Hedera's DER-encoded ECDSA key.");
   return `0x${hex}`;
 }
-var signedText = (iv, data) => iv + createHash("sha256").update((0, import_canonicalize.default)(data)).digest("hex");
-async function signedHeaders(sign2, publicKey, iv, data) {
-  const signature = await sign2(signedText(iv, data));
-  return {
-    "X-IV": iv,
-    "X-Signature": Buffer.from(signature.slice(2), "hex").toString("base64"),
-    "X-Public-Key": publicKey,
-    "X-Algorithm": "ecdsa"
+var dataHash = (data) => createHash("sha256").update((0, import_canonicalize.default)(data)).digest("hex");
+var IV_SHAPE = { engine: /^[0-9a-f]{32,128}$/, identity: /^[0-9a-f]{32}\.[0-9]{10,16}\.[0-9a-f]{64}$/ };
+var checkIv = (iv, kind) => typeof iv === "string" && IV_SHAPE[kind].test(iv) ? iv : fail(`The ${kind === "engine" ? "engine" : "ensure-account service"} sent an iv that doesn't look like one, so nothing was signed.`);
+var SIGNED_REQUEST_V1 = "interkind-v1";
+function signedRequestText({ audience, target, action, dataHash: hash, iv }) {
+  const lines = ["interkind signed request v1", `audience: ${audience}`, `target: ${target}`, ...action ? [`action: ${action}`] : [], ...hash ? [`data-sha256: ${hash}`] : [], `iv: ${iv}`];
+  if (action && !/^[A-Za-z0-9_.:-]{1,64}$/.test(action)) fail(`An action can't be signed with these characters: ${action}`);
+  if (lines.some((line) => /[^\x20-\x7E]/.test(line))) fail("A signed request can only hold printable ASCII.");
+  return lines.join("\n");
+}
+function allowedUrl(raw, allowed, name) {
+  const parse = (value) => {
+    try {
+      return new URL(value);
+    } catch {
+    }
   };
+  const url = parse(raw);
+  const local = url && LOOPBACK.includes(url.hostname);
+  const listed = url?.protocol === "https:" && allowed.some((origin) => parse(origin)?.origin === url.origin);
+  return local || listed ? raw : fail(`${name} points at ${raw}, which isn't an engine this script may sign for. The user lists it under "engines" in their signer file to allow it.`);
 }
 function prepare(data, action) {
   if (data === null || typeof data !== "object" || Array.isArray(data)) fail("--data must be a JSON object of field keys to values.");
@@ -12678,10 +12691,11 @@ async function waitFor({ runId, seen = [], timeout = 1e5, every = 1e3, look, fin
 }
 
 // src/signer.mjs
-import { createHash as createHash2 } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { createHash as createHash2, randomBytes as randomBytes2 } from "node:crypto";
+import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 
 // node_modules/viem/_esm/accounts/utils/publicKeyToAddress.js
 init_getAddress();
@@ -13778,37 +13792,225 @@ function privateKeyToAccount(privateKey, options = {}) {
 
 // src/signer.mjs
 var BANKR_API = "https://api.bankr.bot";
-var PROBE = "interkind: read this wallet's public key";
+var SIGN_SECONDS = 30;
+var SIGNER_FILE = "signer.json";
+var N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
 function bankrSigner(apiKey) {
   return {
-    // Names the cached public key, so another Bankr account on the same machine gets its own.
+    kind: "bankr",
+    // Names the enrolled public key, so another Bankr account on the same machine gets its own.
     id: `bankr-${createHash2("sha256").update(apiKey).digest("hex").slice(0, 32)}`,
     async sign(message) {
       const res = await fetch(`${BANKR_API}/wallet/sign`, {
         method: "POST",
         headers: { "X-API-Key": apiKey, "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ signatureType: "personal_sign", message })
+        body: JSON.stringify({ signatureType: "personal_sign", message }),
+        signal: AbortSignal.timeout(SIGN_SECONDS * 1e3)
       }).catch((error) => {
-        throw new ApiError(void 0, `Can't reach Bankr: ${error.cause?.code ?? error.message}`);
+        throw new ApiError(void 0, error.name === "TimeoutError" ? `Bankr didn't answer in ${SIGN_SECONDS} s.` : `Can't reach Bankr: ${error.cause?.code ?? error.message}`);
       });
       const body = await res.json().catch(() => null);
-      if (res.ok && body?.success && body.signature) return body.signature;
+      if (res.ok && body?.success && body.signature) return { signature: body.signature, address: body.signer };
       const reason = body?.error?.message ?? body?.error ?? body?.message ?? res.statusText;
-      throw new ApiError(res.status, `Bankr didn't sign: ${reason}`, void 0, res.headers.get("retry-after") ?? void 0);
+      throw new ApiError(res.status, `Bankr didn't sign: ${printable(reason)}`, void 0, res.headers.get("retry-after") ?? void 0);
     }
   };
 }
 function keySigner(raw) {
   const account = privateKeyToAccount(parsePrivateKey(raw));
   return {
+    kind: "key",
     identity: { address: account.address, publicKey: account.publicKey.slice(2) },
-    sign: (message) => account.signMessage({ message })
+    sign: async (message) => ({ signature: await account.signMessage({ message }) })
   };
 }
-async function recoverIdentity(sign2) {
-  const signature = await sign2(PROBE);
-  const publicKey = await recoverPublicKey({ hash: hashMessage(PROBE), signature });
-  return { address: publicKeyToAddress(publicKey), publicKey: publicKey.slice(2) };
+function commandSigner({ command, env = {}, sha256: sha2564, timeout_seconds: seconds = SIGN_SECONDS }, { home }) {
+  return {
+    kind: "command",
+    id: "command",
+    sign(message, meta = {}) {
+      checkProgram(command[0], sha2564);
+      const request2 = JSON.stringify({ interkind_signer: 1, op: "sign", scheme: "eip191", message, digest: hashMessage(message), ...meta });
+      return new Promise((resolve, reject) => {
+        const options = { env: { PATH: programPath(), HOME: home, ...env }, cwd: home, timeout: seconds * 1e3, killSignal: "SIGKILL", maxBuffer: 16 * 1024, windowsHide: true };
+        const child = execFile(command[0], command.slice(1), options, (error, stdout) => {
+          if (error?.killed) return reject(new ApiError(void 0, `The signer didn't answer in ${seconds} s.`));
+          let answer = null;
+          try {
+            answer = JSON.parse(stdout);
+          } catch {
+          }
+          if (answer?.error) {
+            const { code, message: reason, retry_after: retryAfter } = answer.error;
+            return reject(new ApiError(code === "rate_limited" ? 429 : void 0, `The signer didn't sign (${printable(code)}): ${printable(reason)}`, void 0, retryAfter));
+          }
+          if (error || !answer) return reject(new ApiError(void 0, `The signer failed${error?.code === void 0 ? "" : ` (exit ${printable(error.code)})`} without an answer.`));
+          resolve(answer);
+        });
+        child.stdin.on("error", () => {
+        });
+        child.stdin.end(request2);
+      });
+    }
+  };
+}
+var programPath = () => [dirname(process.execPath), ...process.platform === "win32" ? [join(process.env.SystemRoot ?? "C:\\Windows", "System32")] : ["/usr/local/bin", "/usr/bin", "/bin"]].join(delimiter);
+var printable = (value) => String(value ?? "").replace(/[^\x20-\x7E]/g, " ").slice(0, 200);
+var sha256File = (file) => createHash2("sha256").update(readFileSync(file)).digest("hex");
+function checkOwned(path, what, { root = false } = {}) {
+  const stat = lstatSync(path);
+  if (!process.getuid) return stat;
+  if (stat.uid !== process.getuid() && !(root && stat.uid === 0)) fail(`${what} ${path} must belong to you.`);
+  if (stat.mode & 18) fail(`${what} ${path} must not be writable by anyone else (chmod go-w).`);
+  return stat;
+}
+function checkProgram(program, sha2564) {
+  if (!isAbsolute(program)) fail(`The signer's program must be an absolute path: ${program}`);
+  let stat;
+  try {
+    stat = checkOwned(program, "The signer's program", { root: true });
+  } catch (error) {
+    fail(error.code === "ENOENT" ? `The signer's program isn't there any more: ${program}` : error.message);
+  }
+  if (!stat.isFile()) fail(`The signer's program must be a file, not a link or a folder: ${program}`);
+  if (sha2564 && sha256File(program) !== sha2564) fail(`The signer's program has changed since it was enrolled: ${program}. The user enrols it again with signer set.`);
+}
+function readSignerConfig(dir) {
+  const file = join(dir, SIGNER_FILE);
+  let text;
+  try {
+    if (!checkOwned(file, "The signer file").isFile()) fail(`The signer file ${file} must be a file, not a link or a folder.`);
+    checkOwned(dir, "The folder");
+    text = readFileSync(file, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+  let config;
+  try {
+    config = JSON.parse(text);
+  } catch {
+    fail(`The signer file ${file} isn't valid JSON. The user fixes it, or removes it and sets the signer up again.`);
+  }
+  const { signer, command } = config ?? {};
+  const validCommand = Array.isArray(command) && command.length > 0 && command.every((part) => typeof part === "string");
+  if (!["bankr", "command"].includes(signer) || signer === "command" && !validCommand) fail(`The signer file ${file} names no signer this script knows.`);
+  return config;
+}
+function writeSignerConfig(dir, config) {
+  mkdirSync(dir, { recursive: true, mode: 448 });
+  checkOwned(dir, "The folder");
+  const file = join(dir, SIGNER_FILE);
+  writeFileSync(`${file}.new`, `${JSON.stringify({ version: 1, ...config }, null, 2)}
+`, { mode: 384 });
+  renameSync(`${file}.new`, file);
+}
+function parseDer(der) {
+  const bytes = Buffer.from(der.replace(/^0x/i, ""), "hex");
+  const integer = (at) => {
+    if (bytes[at] !== 2 || bytes[at + 1] > 33) fail("The signer's DER signature is malformed.");
+    const end2 = at + 2 + bytes[at + 1];
+    return [BigInt(`0x${bytes.subarray(at + 2, end2).toString("hex") || "0"}`), end2];
+  };
+  if (bytes[0] !== 48 || bytes[1] !== bytes.length - 2) fail("The signer's DER signature is malformed.");
+  const [r, next] = integer(2);
+  const [s, end] = integer(next);
+  if (end !== bytes.length) fail("The signer's DER signature is malformed.");
+  return [r, s];
+}
+function parseSignature(answer) {
+  let r, s, v;
+  try {
+    if (typeof answer?.signature === "string") {
+      const [, rHex, sHex, vHex] = /^0x([0-9a-f]{64})([0-9a-f]{64})([0-9a-f]{2})?$/i.exec(answer.signature) ?? fail();
+      [r, s, v] = [BigInt(`0x${rHex}`), BigInt(`0x${sHex}`), vHex === void 0 ? void 0 : parseInt(vHex, 16)];
+    } else if (typeof answer?.der === "string") {
+      [r, s] = parseDer(answer.der);
+    } else {
+      [r, s, v] = [BigInt(answer.r), BigInt(answer.s), answer.v ?? void 0];
+    }
+  } catch (error) {
+    fail(error.message || "The signer's answer holds no signature this script can read.");
+  }
+  if (!(r > 0n && r < N && s > 0n && s < N)) fail("The signer's signature is out of range.");
+  let parity = v === void 0 ? void 0 : [0, 27].includes(Number(v)) ? 0 : [1, 28].includes(Number(v)) ? 1 : fail("The signer's signature has a v this script doesn't know.");
+  if (s > N / 2n) {
+    s = N - s;
+    if (parity !== void 0) parity ^= 1;
+  }
+  return { r, s, parity };
+}
+async function signers(answer, message) {
+  const { r, s, parity } = parseSignature(answer);
+  const hash = hashMessage(message);
+  const found = [];
+  for (const bit of parity === void 0 ? [0, 1] : [parity]) {
+    const signature = `0x${r.toString(16).padStart(64, "0")}${s.toString(16).padStart(64, "0")}${(27 + bit).toString(16)}`;
+    const publicKey = await recoverPublicKey({ hash, signature }).catch(() => null);
+    if (publicKey) found.push({ publicKey: publicKey.slice(2), signature });
+  }
+  return found;
+}
+async function checkedSignature(answer, message, publicKey) {
+  const match = (await signers(answer, message)).find((signer) => signer.publicKey.toLowerCase() === publicKey.toLowerCase());
+  return match?.signature ?? fail("The signer answered with a signature from another key than the one enrolled. The user sets the signer up again (REFERENCE.md's Setup section).");
+}
+async function proofHeaders({ signer, identity, url, data, action, challenge: challenge2, kind = "engine", named = false }) {
+  const iv = checkIv(challenge2?.iv, kind);
+  const { origin, pathname } = new URL(url);
+  const request2 = { audience: origin, target: `POST ${pathname}`, action, data_sha256: dataHash(data), iv };
+  const format2 = named && Array.isArray(challenge2.signature_formats) && challenge2.signature_formats.includes(SIGNED_REQUEST_V1) ? SIGNED_REQUEST_V1 : "legacy";
+  const message = format2 === "legacy" ? iv + request2.data_sha256 : signedRequestText({ ...request2, dataHash: request2.data_sha256 });
+  const answer = await signer.sign(message, { format: format2, request: request2, data, key: { public_key: identity.publicKey, address: identity.address } });
+  const signature = await checkedSignature(answer, message, identity.publicKey);
+  return {
+    "X-IV": iv,
+    "X-Signature": Buffer.from(signature.slice(2), "hex").toString("base64"),
+    "X-Public-Key": identity.publicKey,
+    "X-Algorithm": "ecdsa",
+    ...format2 !== "legacy" && { "X-Signature-Format": format2 }
+  };
+}
+async function enrol(sign2) {
+  const once = async () => {
+    const message = `interkind signer enrolment v1
+nonce: ${randomBytes2(16).toString("hex")}`;
+    const answer = await sign2(message, { format: "enrolment" });
+    return { answer, keys: (await signers(answer, message)).map((signer) => signer.publicKey) };
+  };
+  const first = await once();
+  let publicKey = first.keys[0];
+  if (first.keys.length !== 1) {
+    const second = await once();
+    publicKey = first.keys.find((key) => second.keys.includes(key));
+  }
+  if (!publicKey) fail("The signer's signatures don't recover to one key, so it can't be enrolled.");
+  const address = publicKeyToAddress(`0x${publicKey}`);
+  const claimed = first.answer.address;
+  if (claimed && claimed.toLowerCase() !== address.toLowerCase()) fail(`The signer says it signs for ${printable(claimed)}, but its signature recovers to ${address}. A contract wallet can't sign for interkind: use a key of its own.`);
+  return { address, publicKey };
+}
+async function enrolCommand({ program, args = [], env = {}, pin = false, home, ask }) {
+  if (!isAbsolute(program)) fail(`Give the signer's program by its absolute path: ${program}`);
+  let real;
+  try {
+    real = realpathSync(program);
+  } catch {
+    fail(`There's no program at ${program}.`);
+  }
+  checkProgram(real);
+  const sha2564 = sha256File(real);
+  const command = [real, ...args];
+  const yes = async (question) => (await ask(question)).trim().toLowerCase() === "yes" || fail("Nothing was changed.");
+  await yes(`This program will sign for interkind:
+  ${JSON.stringify(command)}
+  sha256 ${sha2564}
+Run it now to read its public key? Type yes: `);
+  const settings = { command, ...Object.keys(env).length && { env }, ...pin && { sha256: sha2564 } };
+  const identity = await enrol(commandSigner(settings, { home }).sign);
+  await yes(`It signs as ${identity.address}.
+Use it as your interkind signer? Type yes: `);
+  return { settings, identity };
 }
 function bankrApiKey({ env = process.env, home = homedir() } = {}) {
   const fromEnv = env.BANKR_API_KEY?.trim();
@@ -13820,10 +14022,12 @@ function bankrApiKey({ env = process.env, home = homedir() } = {}) {
     return void 0;
   }
 }
-function signerFromEnv(env = process.env) {
+function resolveSigner({ env = process.env, config = null, home = homedir() } = {}) {
+  if (config?.signer === "command") return commandSigner(config, { home });
+  const apiKey = bankrApiKey({ env });
+  if (config?.signer === "bankr") return apiKey ? bankrSigner(apiKey) : void 0;
   const raw = env.INTERKIND_AGENT_PRIVATE_KEY?.trim();
   if (raw) return keySigner(raw);
-  const apiKey = bankrApiKey({ env });
   return apiKey ? bankrSigner(apiKey) : void 0;
 }
 
@@ -13831,39 +14035,49 @@ function signerFromEnv(env = process.env) {
 var MAX_TRIES = 4;
 var RETRYABLE = [429, 503];
 var cfg;
+function userHome() {
+  try {
+    return userInfo().homedir || homedir2();
+  } catch {
+    return homedir2();
+  }
+}
 function configure() {
   const env = (name, fallback) => process.env[name]?.trim() || fallback;
-  const stateDir = env("INTERKIND_AGENT_STATE_DIR", join2(homedir2(), ".interkind"));
+  const home = userHome();
+  const configDir = join2(home, ".interkind");
+  const config = readSignerConfig(configDir);
+  const allowed = [TESTNET.engine, TESTNET.identity, ...config?.engines ?? []];
   return {
-    api: `${env("INTERKIND_ENGINE_URL", TESTNET.engine).replace(/\/+$/, "")}/api/v1`,
+    api: `${allowedUrl(env("INTERKIND_ENGINE_URL", TESTNET.engine), allowed, "INTERKIND_ENGINE_URL").replace(/\/+$/, "")}/api/v1`,
     networkName: TESTNET.network,
     mirror: TESTNET.mirror,
-    signer: signerFromEnv(),
-    identityUrl: env("INTERKIND_IDENTITY_URL", TESTNET.identity),
-    stateDir
+    home,
+    configDir,
+    config,
+    signer: resolveSigner({ config, home }),
+    identityUrl: allowedUrl(env("INTERKIND_IDENTITY_URL", TESTNET.identity), allowed, "INTERKIND_IDENTITY_URL"),
+    stateDir: env("INTERKIND_AGENT_STATE_DIR", configDir)
   };
 }
-var keyPromise;
+var SETUP = "REFERENCE.md's Setup section says what to do.";
 function agentKey() {
-  if (!cfg.signer) fail("No Bankr login found: BANKR_API_KEY isn't set and the Bankr CLI isn't logged in. REFERENCE.md's Setup section says what to do.");
-  keyPromise ??= (async () => {
-    let identity = cfg.signer.identity;
-    if (!identity) {
-      const cached = join2(cfg.stateDir, `${cfg.signer.id}.wallet.json`);
-      identity = readState(cached);
-      if (!identity.publicKey && !cfg.useBankr) fail("Found a Bankr login that hasn't signed for interkind here before, and it may be the user's. REFERENCE.md's Setup section says what to ask; with their go-ahead, run the command again with --use-bankr.");
-      if (!identity.publicKey) writeState(cached, identity = await recoverIdentity(cfg.signer.sign));
-    }
-    const stateId = createHash3("sha256").update(`${cfg.api}
+  if (!cfg.signer) fail(`${cfg.config ? "The signer file names Bankr, but no Bankr login was found" : "No signer is set up, and no Bankr login was found"}: BANKR_API_KEY isn't set and the Bankr CLI isn't logged in. ${SETUP}`);
+  const enrolled = cfg.config?.keys?.[cfg.signer.id];
+  const identity = cfg.signer.identity ?? (enrolled && { address: enrolled.address, publicKey: enrolled.public_key });
+  if (!identity?.publicKey) {
+    fail(
+      cfg.signer.kind === "bankr" ? "Found a Bankr login that hasn't been allowed to sign for interkind here, and it may be the user's. REFERENCE.md's Setup section says what to ask; with their go-ahead, run signer use bankr." : "The signer's program has no key enrolled. The user enrols it again with signer set."
+    );
+  }
+  const stateId = createHash3("sha256").update(`${cfg.api}
 ${identity.publicKey}`).digest("hex").slice(0, 32);
-    return {
-      ...identity,
-      // The token can be thrown away; the verdicts already reported can't, so they live apart.
-      sessionFile: join2(cfg.stateDir, `${stateId}.session.json`),
-      verdictsFile: join2(cfg.stateDir, `${stateId}.verdicts.json`)
-    };
-  })();
-  return keyPromise;
+  return {
+    ...identity,
+    // The token can be thrown away; the verdicts already reported can't, so they live apart.
+    sessionFile: join2(cfg.stateDir, `${stateId}.session.json`),
+    verdictsFile: join2(cfg.stateDir, `${stateId}.verdicts.json`)
+  };
 }
 async function request(url, { method = "GET", headers = {}, body } = {}) {
   const res = await fetch(url, {
@@ -13896,11 +14110,12 @@ async function withBackoff(call) {
     }
   }
 }
-async function signedPost(url, data, ivUrl = `${cfg.api}/iv`) {
+async function signedPost(url, data, { ivUrl = `${cfg.api}/iv`, kind = "engine", named = false } = {}) {
+  const identity = agentKey();
   return withBackoff(async () => {
-    const { iv } = await request(ivUrl);
-    const { publicKey } = await agentKey();
-    return request(url, { method: "POST", headers: await signedHeaders(cfg.signer.sign, publicKey, iv, data), body: { data } });
+    const challenge2 = await request(ivUrl);
+    const headers = await proofHeaders({ signer: cfg.signer, identity, url, data, challenge: challenge2, kind, named });
+    return request(url, { method: "POST", headers, body: { data } });
   });
 }
 async function hederaAccount() {
@@ -13908,7 +14123,7 @@ async function hederaAccount() {
   const res = await fetch(`${cfg.mirror}/api/v1/accounts/${address}`, { headers: { Accept: "application/json" } });
   if (res.ok) return (await res.json()).account;
   if (res.status !== 404) throw new ApiError(res.status, `Mirror node lookup failed: ${res.statusText}`);
-  const { account_id } = await signedPost(cfg.identityUrl, { public_key: publicKey }, cfg.identityUrl);
+  const { account_id } = await signedPost(cfg.identityUrl, { public_key: publicKey }, { ivUrl: cfg.identityUrl, kind: "identity" });
   await untilMirrorKnows(account_id);
   return account_id;
 }
@@ -13928,10 +14143,10 @@ var readState = (file) => {
   }
 };
 var writeState = (file, value) => {
-  mkdirSync(cfg.stateDir, { recursive: true, mode: 448 });
+  mkdirSync2(cfg.stateDir, { recursive: true, mode: 448 });
   const dir = statSync(cfg.stateDir);
   if (process.getuid && (dir.uid !== process.getuid() || dir.mode & 63)) fail(`${cfg.stateDir} must belong to you and be closed to others (chmod 700).`);
-  writeFileSync(file, JSON.stringify(value), { mode: 384 });
+  writeFileSync2(file, JSON.stringify(value), { mode: 384 });
 };
 var NOT_REGISTERED = /user not found/i;
 async function session({ fresh = false } = {}) {
@@ -13941,7 +14156,7 @@ async function session({ fresh = false } = {}) {
   const account_id = cached.account_id ?? await hederaAccount();
   let token;
   try {
-    ({ token } = await signedPost(`${cfg.api}/users/login`, { account_id }));
+    ({ token } = await signedPost(`${cfg.api}/users/login`, { account_id }, { named: true }));
   } catch (error) {
     if (!NOT_REGISTERED.test(error.message)) throw error;
     const unregistered = new Error(`You aren't registered with interkind yet. In one short question, ask the user whether you may create your own account under a name you propose, then run register --name "<name>".`);
@@ -13953,7 +14168,7 @@ async function session({ fresh = false } = {}) {
 async function register(name) {
   const { sessionFile } = await agentKey();
   const account_id = await hederaAccount();
-  const { token } = await signedPost(`${cfg.api}/users/wallet-register`, { account_id, name });
+  const { token } = await signedPost(`${cfg.api}/users/wallet-register`, { account_id, name }, { named: true });
   writeState(sessionFile, { account_id, token });
 }
 async function engine(path, { method = "GET", action, data, body } = {}) {
@@ -13963,8 +14178,8 @@ async function engine(path, { method = "GET", action, data, body } = {}) {
     try {
       if (data === void 0) return await withBackoff(() => request(`${cfg.api}${path}`, { method, headers: auth, body }));
       return await withBackoff(async () => {
-        const { iv } = await request(`${cfg.api}/iv`);
-        const headers = await signedHeaders(cfg.signer.sign, (await agentKey()).publicKey, iv, data);
+        const challenge2 = await request(`${cfg.api}/iv`);
+        const headers = await proofHeaders({ signer: cfg.signer, identity: agentKey(), url: `${cfg.api}${path}`, data, action, challenge: challenge2 });
         return request(`${cfg.api}${path}`, { method, headers: { ...auth, ...headers }, body: { action, data } });
       });
     } catch (error) {
@@ -14154,6 +14369,42 @@ var commands = {
     const { data } = await engine("/me/webhook", { method: "PUT", body: { url: webhookUrl(url) } });
     return { webhook_url: data.url, secret: data.secret };
   },
+  // Shows who signs, or changes it. Changing it is the user's call and never the agent's. This command
+  // isn't one the skill pre-approves, so the agent's host asks the user before `use bankr` runs, and
+  // `set`, which names a program to run, takes the user themselves at a terminal.
+  async signer(action = "show", values, rest) {
+    const save = (settings, id, identity) => {
+      const { engines, keys } = cfg.config ?? {};
+      cfg.config = { ...settings, ...engines && { engines }, keys: { ...keys, [id]: { public_key: identity.publicKey, address: identity.address } } };
+      writeSignerConfig(cfg.configDir, cfg.config);
+      cfg.signer = resolveSigner({ config: cfg.config, home: cfg.home });
+    };
+    if (action === "use") {
+      if (rest[0] !== "bankr") fail('signer use takes "bankr". Any other signer is a program the user enrols themselves, with signer set.');
+      const signer = bankrSigner(bankrApiKey() ?? fail(`No Bankr login found: BANKR_API_KEY isn't set and the Bankr CLI isn't logged in. ${SETUP}`));
+      save({ signer: "bankr" }, signer.id, await enrol(signer.sign));
+    } else if (action === "set") {
+      if (!process.stdin.isTTY || !process.stderr.isTTY) fail("signer set chooses the program that signs, so it runs only in a terminal with the user at it. Ask them to run it themselves.");
+      const [program = fail("signer set needs the program's absolute path: signer set -- /path/to/signer [args]"), ...args] = rest;
+      const env = Object.fromEntries((values.env ?? []).map((pair) => pair.includes("=") ? [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)] : fail(`--env takes NAME=VALUE: ${pair}`)));
+      const terminal = createInterface({ input: process.stdin, output: process.stderr });
+      const { settings, identity } = await enrolCommand({ program, args, env, pin: values.pin, home: cfg.home, ask: (question) => terminal.question(question) }).finally(() => terminal.close());
+      save({ signer: "command", ...settings }, "command", identity);
+    } else if (action !== "show") {
+      fail("signer takes show, use bankr, or set -- /path/to/signer [args].");
+    }
+    const enrolled = cfg.signer?.identity ? { public_key: cfg.signer.identity.publicKey, address: cfg.signer.identity.address } : cfg.config?.keys?.[cfg.signer?.id];
+    return {
+      signer: cfg.signer?.kind ?? null,
+      command: cfg.config?.signer === "command" ? cfg.config.command : void 0,
+      pinned: cfg.config?.signer === "command" ? Boolean(cfg.config.sha256) : void 0,
+      enrolled: Boolean(enrolled),
+      public_key: enrolled?.public_key,
+      address: enrolled?.address,
+      engines: [TESTNET.engine, ...cfg.config?.engines ?? []],
+      file: join2(cfg.configDir, SIGNER_FILE)
+    };
+  },
   // Marks the outcomes `pending` has listed as reported, so it doesn't list them again.
   async ack() {
     const { verdictsFile } = await agentKey();
@@ -14175,14 +14426,15 @@ try {
       seen: { type: "string", multiple: true },
       timeout: { type: "string" },
       off: { type: "boolean" },
-      "use-bankr": { type: "boolean" }
+      pin: { type: "boolean" },
+      env: { type: "string", multiple: true }
     }
   });
-  const [command, id] = positionals;
+  const [command, id, ...rest] = positionals;
   const run = commands[command] ?? fail(`Unknown command "${command ?? ""}". Use one of: ${Object.keys(commands).join(", ")}.`);
   if (["show", "submit", "start", "invite", "wait"].includes(command) && !id) fail(`${command} needs an id.`);
-  cfg = { ...configure(), useBankr: Boolean(values["use-bankr"]) };
-  console.log(JSON.stringify(await run(id, values), null, 2));
+  cfg = configure();
+  console.log(JSON.stringify(await run(id, values, rest), null, 2));
 } catch (error) {
   console.error(JSON.stringify({ error: error.message, status: error.status, details: error.details, retry_after: error.retryAfter }, null, 2));
   process.exit(1);

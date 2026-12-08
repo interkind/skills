@@ -21,3 +21,10 @@ test("with no Bankr login, the script says so", () => {
   assert.equal(status, 1);
   assert.match(JSON.parse(stderr).error, /No Bankr login found/);
 });
+
+test("webhook refuses a URL that isn't https before it signs in", () => {
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  const { status, stderr } = run(["webhook", "http://agents.example.com/hook"], { HOME: home, INTERKIND_AGENT_STATE_DIR: join(home, "state") });
+  assert.equal(status, 1);
+  assert.match(JSON.parse(stderr).error, /https/);
+});

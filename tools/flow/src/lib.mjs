@@ -37,6 +37,18 @@ export const fail = (message) => {
   throw new Error(message);
 };
 
+// interkind POSTs the step and run to a webhook, signed with its secret, so the URL must be https.
+// Plain http is for a local engine calling this machine.
+const LOOPBACK = ["localhost", "127.0.0.1", "[::1]"];
+export function webhookUrl(raw) {
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {}
+  const ok = url?.protocol === "https:" || (url?.protocol === "http:" && LOOPBACK.includes(url.hostname));
+  return ok ? raw : fail(`A webhook URL must be https, or http on this machine (localhost) for a local engine: ${raw}`);
+}
+
 // Raw 32-byte hex, with or without 0x, or the DER encoding Hedera's tools export.
 export function parsePrivateKey(raw) {
   let hex = raw.replace(/^0x/i, "").toLowerCase();

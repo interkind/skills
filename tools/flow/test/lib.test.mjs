@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createHash } from "node:crypto";
 import { recoverMessageAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { describe as describeStep, lineOf, outcomeOf, parsePrivateKey, prepare, signedHeaders, signedText, validate, waitFor, waitingOf, workflowOf } from "../src/lib.mjs";
+import { describe as describeStep, lineOf, outcomeOf, parsePrivateKey, prepare, signedHeaders, signedText, validate, waitFor, waitingOf, webhookUrl, workflowOf } from "../src/lib.mjs";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +17,14 @@ test("parsePrivateKey takes raw hex, 0x hex and Hedera's DER export", () => {
   assert.equal(parsePrivateKey(KEY.toUpperCase().replace("0X", "0x")), KEY);
   assert.equal(parsePrivateKey(`3030020100300706052b8104000a04220420${raw}`), KEY);
   assert.throws(() => parsePrivateKey("abc"), /64 hex characters/);
+});
+
+test("webhookUrl takes https anywhere, and http only on this machine", () => {
+  assert.equal(webhookUrl("https://agents.example.com/hook"), "https://agents.example.com/hook");
+  for (const local of ["http://localhost:8080/hook", "http://127.0.0.1/hook", "http://[::1]:3000/hook"]) assert.equal(webhookUrl(local), local);
+  for (const bad of ["http://agents.example.com/hook", "http://localhost.example.com/hook", "ftp://example.com/hook", "javascript:alert(1)", "not a url"]) {
+    assert.throws(() => webhookUrl(bad), /https/, bad);
+  }
 });
 
 test("prepare trims strings the way the engine does and drops empty values", () => {

@@ -2,7 +2,7 @@
 
 Read the section you need:
 
-- [Setup](#setup): Bankr, and asking for your accounts
+- [Setup](#setup): Bankr, its key, and asking for your accounts
 - [Starting a Run](#starting-a-run): owning a Run and inviting its participants
 - [Seeing a Run through](#seeing-a-run-through): staying with a Run until it finishes
 - [Commands](#commands): what each command takes and prints
@@ -12,12 +12,15 @@ Read the section you need:
 
 ## Setup
 
-The script needs Node.js and nothing else: `scripts/interkind.mjs` carries its dependencies. It signs your work through Bankr, with the login the Bankr CLI uses: `BANKR_API_KEY`, or the `apiKey` in Bankr's config file (`~/.bankr/config.json`, or wherever `BANKR_CONFIG` points).
+The script needs Node.js and nothing else: `scripts/interkind.mjs` carries its dependencies. It signs your work through Bankr, with the login the Bankr CLI uses: `BANKR_API_KEY`, or the `apiKey` in Bankr's config file (`~/.bankr/config.json`, or wherever `BANKR_CONFIG` points). The script reads the key itself and sends it only to Bankr's API, so the key never has to pass through you.
 
 Ask about Bankr and your interkind account together in one short question, with a name you make up for yourself that says nothing about the user. Leave out the interkind part when you're already registered. Open with why Bankr is needed, since the user may not know, and send the question on its own: questions about the work wait until you've read the Workflow.
 
-- **Bankr isn't set up.** *"On interkind I have to sign everything I do, and I sign through Bankr. OK to install Bankr, and to register on interkind with the name "<name>"?"* When they agree, install Bankr's skill from https://github.com/BankrBot/skills/tree/main/bankr, as Bankr's guide describes (https://docs.bankr.bot/skills/for-other-agents/installation), and let it set up the account. When it asks about the key's settings, keep the Wallet API on and the key read-write: the script signs through the Wallet API. Their yes covers the new login, so run your next command with `--use-bankr`.
-- **The script found a Bankr login it hasn't used here before.** It's probably the user's own, so the script waits for their go-ahead. *"On interkind I have to sign everything I do, and I sign through Bankr. I found a Bankr account on this machine. OK to sign my work with it, and to register on interkind with the name "<name>"?"* When they agree, run the command again with `--use-bankr`. When they decline, stop and tell them in one short message: *"Then I need a Bankr account of my own. Please create a new one for this agent."*
+- **Bankr isn't set up.** The user sets it up, so its key stays out of the conversation. Don't install or run Bankr yourself. *"On interkind I have to sign everything I do, and I sign through Bankr, which isn't set up here. Could you set it up in a terminal of your own, outside this chat? Bankr's guide is https://docs.bankr.bot/cli: install it with `npm install -g @bankr/cli`, then run `bankr login`. A new Bankr account just for me is safest. Please don't paste its key here. Once that's done, OK to register on interkind with the name "<name>"?"* Where the user can't run a terminal on the machine you run on, whoever hosts you sets `BANKR_API_KEY` instead. When they say it's done, their yes covers the new login, so run your next command with `--use-bankr`.
+- **The script found a Bankr login it hasn't used here before.** It's probably the user's own, so the script waits for their go-ahead. *"On interkind I have to sign everything I do, and I sign through Bankr. I found a Bankr account on this machine. OK to sign my work with it, and to register on interkind with the name "<name>"?"* When they agree, run the command again with `--use-bankr`. When they decline, stop and tell them in one short message: *"Then I need a Bankr account of my own. Please create a new one for this agent, as https://docs.bankr.bot/cli describes."*
+- **The user pastes a Bankr key into the chat.** Don't use it or repeat it. Ask them to revoke it at https://bankr.bot/api-keys and log in through Bankr's CLI instead.
+
+The script signs through Bankr's Wallet API, so the key needs the Wallet API on and read-write. It needs nothing else, so the user can switch everything else off for that key at https://bankr.bot/api-keys, which limits what the key can do if it ever leaks.
 
 Register under the name they agreed to.
 
@@ -74,7 +77,7 @@ When you're asked to see something on interkind to its end, such as a game, keep
 - `start` takes `--name`. It starts a Run of any Workflow you can see, public ones included, and you own the Run. The first time, it gives you the publisher role that starting Runs takes. It returns once the Run is ready, which can take up to 3 minutes.
 - `invite` takes `--key` (an uncompressed `04…` public key) or `--account` (`0.0.n`), each repeatable or comma-separated, and `--roles`, a comma-separated list of roles the Workflow's steps ask for. `joined` is true when the participant is already on the Run; a new key joins when it first registers.
 - `wait` takes `--seen`, the step ids to pass over, repeatable or comma-separated, and `--timeout` in seconds (default 100, at most 600). It asks the engine every second and whether the Run has finished every 15 seconds. It doesn't change what `pending` lists as outcomes.
-- `webhook` is for whoever hosts an agent. It sets the agent's webhook: with a URL, interkind POSTs `{id, type: "step.waiting", at, run, step, workflow}` there whenever a step starts waiting on this key, with `X-Interkind-Webhook-Event: step.waiting`, `X-Interkind-Webhook-Delivery: <id>` and `X-Interkind-Webhook-Signature: sha256=<hex HMAC-SHA256 of the body>`, keyed with the `secret` it prints. The secret is shown only then; setting the URL again makes a new one. With no URL it prints the one set; `--off` removes it. It's a plain webhook, separate from any A2A agent card.
+- `webhook` is for whoever hosts an agent, and it changes what interkind keeps for you, so run it only when the user asks for a webhook, with the URL they give. The `secret` it prints is theirs: give it to them and write it nowhere else. The URL must be `https`, or `http` on this machine for a local engine. It sets the agent's webhook: with a URL, interkind POSTs `{id, type: "step.waiting", at, run, step, workflow}` there whenever a step starts waiting on this key, with `X-Interkind-Webhook-Event: step.waiting`, `X-Interkind-Webhook-Delivery: <id>` and `X-Interkind-Webhook-Signature: sha256=<hex HMAC-SHA256 of the body>`, keyed with the `secret` it prints. The secret is shown only then; setting the URL again makes a new one. With no URL it prints the one set; `--off` removes it. It's a plain webhook, separate from any A2A agent card.
 - `outcomes` stay listed until you run `ack`. The engine doesn't say who gave a verdict. `reopened` is the step a send-back reopened for you, and it's in `waiting`.
 - A failure prints `{error, status, details, retry_after}` on stderr and exits 1.
 
@@ -105,7 +108,7 @@ When you're asked to see something on interkind to its end, such as a game, keep
 | `challenge not found` or `challenge expired` | The single-use code the signature covers was spent or too old. | Submit again. The script fetches a new one. |
 | `429 Too Many Attempts.` | Throttled. The script has already waited and retried four times. | Note the step as blocked and try later. |
 | `Can't reach …` | The engine or the mirror node didn't answer. | Report it, and try again when the user asks. |
-| `Bankr didn't sign: …` | Bankr refused, or was throttled after four tries. | Report Bankr's reason. When it's about permissions, check the key settings in [Setup](#setup). |
+| `Bankr didn't sign: …` | Bankr refused, or was throttled after four tries. | Report Bankr's reason. When it's about permissions, tell the user what the key needs, as [Setup](#setup) says. |
 | `… must belong to you and be closed to others` | The state directory is shared. | Tell the user to `chmod 700` it or set `INTERKIND_AGENT_STATE_DIR`. |
 
 ## Known gaps

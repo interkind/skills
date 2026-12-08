@@ -12540,6 +12540,16 @@ var ApiError = class extends Error {
 var fail = (message) => {
   throw new Error(message);
 };
+var LOOPBACK = ["localhost", "127.0.0.1", "[::1]"];
+function webhookUrl(raw) {
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+  }
+  const ok = url?.protocol === "https:" || url?.protocol === "http:" && LOOPBACK.includes(url.hostname);
+  return ok ? raw : fail(`A webhook URL must be https, or http on this machine (localhost) for a local engine: ${raw}`);
+}
 function parsePrivateKey(raw) {
   let hex = raw.replace(/^0x/i, "").toLowerCase();
   if (hex.startsWith(DER_PREFIX)) hex = hex.slice(DER_PREFIX.length);
@@ -14141,7 +14151,7 @@ var commands = {
       return { webhook_url: null };
     }
     if (!url) return { webhook_url: (await engine("/me/webhook"))?.data?.url ?? null };
-    const { data } = await engine("/me/webhook", { method: "PUT", body: { url } });
+    const { data } = await engine("/me/webhook", { method: "PUT", body: { url: webhookUrl(url) } });
     return { webhook_url: data.url, secret: data.secret };
   },
   // Marks the outcomes `pending` has listed as reported, so it doesn't list them again.

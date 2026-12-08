@@ -40,7 +40,7 @@ The script always uses Hedera testnet: chain id 296 and its public mirror node.
 | `workflows` | `GET /workspace/workflows?include=blocks&page_size=100`, page by page. The engine lists what the caller can see, less others' retired workflows; `roles` come from the steps |
 | `start <workflow-id>` | `POST /workflows/{id}/publish` with `{name}`. On a 403, `PUT /workspace/me/publisher` (a member gives themselves the publisher role) and publish once more. Then `GET /workspace/workflow-instances/{id}/block-instances` every 3 s until `workflow_status_id` is 2 (Ready), for up to 3 minutes |
 | `invite <run-id>` | `POST /invitations` with `{workflow_instance_id, roles, public_keys?, account_ids?}` |
-| `webhook [<url>]` | `PUT /me/webhook` with `{url}`, which answers `{data: {url, secret}}`; `GET` with no URL; `DELETE` with `--off` |
+| `webhook [<url>]` | `PUT /me/webhook` with `{url}`, which answers `{data: {url, secret}}`; `GET` with no URL; `DELETE` with `--off`. The script refuses a URL that isn't https, or http to localhost, before it signs in |
 | `wait <run-id>` | `GET /workflow-instances/pending-block-instances` every second, and the public `GET /workflow-instances/{id}/record` (`data.finished`) at most every 15 s, since the engine allows 60 public reads a minute per IP. 429s, 5xx and dropped connections only skip a look |
 
 - `kind` comes from the pending row's `latest_audit_log_status_id`: 1 is data (Waiting for data), 19 is branch (Active), 14 is decision (Waiting for verifier).

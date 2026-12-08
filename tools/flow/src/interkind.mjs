@@ -18,7 +18,7 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { ApiError, DECISIONS, TESTNET, describe, fail, kindOf, lineOf, outcomeOf, prepare, runName, signedHeaders, validate, waitFor, waitingOf, workflowOf } from "./lib.mjs";
+import { ApiError, DECISIONS, TESTNET, describe, fail, kindOf, lineOf, outcomeOf, prepare, runName, signedHeaders, validate, waitFor, waitingOf, webhookUrl, workflowOf } from "./lib.mjs";
 import { recoverIdentity, signerFromEnv } from "./signer.mjs";
 
 const MAX_TRIES = 4;
@@ -419,7 +419,7 @@ const commands = {
       return { webhook_url: null };
     }
     if (!url) return { webhook_url: (await engine("/me/webhook"))?.data?.url ?? null };
-    const { data } = await engine("/me/webhook", { method: "PUT", body: { url } });
+    const { data } = await engine("/me/webhook", { method: "PUT", body: { url: webhookUrl(url) } });
     return { webhook_url: data.url, secret: data.secret };
   },
 

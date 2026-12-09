@@ -72,7 +72,7 @@ export function webhookUrl(raw) {
 export function parsePrivateKey(raw) {
   let hex = raw.replace(/^0x/i, "").toLowerCase();
   if (hex.startsWith(DER_PREFIX)) hex = hex.slice(DER_PREFIX.length);
-  if (!/^[0-9a-f]{64}$/.test(hex)) fail("INTERKIND_AGENT_PRIVATE_KEY must be a secp256k1 private key: 64 hex characters, or Hedera's DER-encoded ECDSA key.");
+  if (!/^[0-9a-f]{64}$/.test(hex)) fail("INTERKIND_AGENT_PRIVATE_KEY must be a secp256k1 private key: 64 hex characters, or a DER-encoded ECDSA key.");
   return `0x${hex}`;
 }
 

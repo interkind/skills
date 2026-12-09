@@ -12560,7 +12560,7 @@ function webhookUrl(raw) {
 function parsePrivateKey(raw) {
   let hex = raw.replace(/^0x/i, "").toLowerCase();
   if (hex.startsWith(DER_PREFIX)) hex = hex.slice(DER_PREFIX.length);
-  if (!/^[0-9a-f]{64}$/.test(hex)) fail("INTERKIND_AGENT_PRIVATE_KEY must be a secp256k1 private key: 64 hex characters, or Hedera's DER-encoded ECDSA key.");
+  if (!/^[0-9a-f]{64}$/.test(hex)) fail("INTERKIND_AGENT_PRIVATE_KEY must be a secp256k1 private key: 64 hex characters, or a DER-encoded ECDSA key.");
   return `0x${hex}`;
 }
 var dataHash = (data) => createHash("sha256").update((0, import_canonicalize.default)(data)).digest("hex");
@@ -14137,11 +14137,11 @@ async function signedPost(url, data, { ivUrl = `${cfg.api}/iv`, kind = "engine" 
     return request(url, { method: "POST", headers, body: { data } });
   });
 }
-async function hederaAccount() {
+async function findOrIssueAccount() {
   const { address, publicKey } = await agentKey();
   const res = await fetch(`${cfg.mirror}/api/v1/accounts/${address}`, { headers: { Accept: "application/json" } });
   if (res.ok) return (await res.json()).account;
-  if (res.status !== 404) throw new ApiError(res.status, `Mirror node lookup failed: ${res.statusText}`);
+  if (res.status !== 404) throw new ApiError(res.status, `Account lookup failed: ${res.statusText}`);
   const { account_id } = await signedPost(cfg.identityUrl, { public_key: publicKey }, { ivUrl: cfg.identityUrl, kind: "identity" });
   await untilMirrorKnows(account_id);
   return account_id;
@@ -14152,7 +14152,7 @@ async function untilMirrorKnows(accountId) {
     if (res.ok) return;
     await new Promise((resolve) => setTimeout(resolve, 2e3));
   }
-  fail(`Account ${accountId} was issued but the ${cfg.networkName} mirror node still doesn't show it after 30 s. Run whoami again shortly.`);
+  fail(`Account ${accountId} was issued but can't be looked up yet, 30 s on. Run whoami again shortly.`);
 }
 var readState = (file) => {
   try {
@@ -14172,7 +14172,7 @@ async function session({ fresh = false } = {}) {
   const { sessionFile } = await agentKey();
   const cached = readState(sessionFile);
   if (cached.token && !fresh) return cached;
-  const account_id = cached.account_id ?? await hederaAccount();
+  const account_id = cached.account_id ?? await findOrIssueAccount();
   let token;
   try {
     ({ token } = await signedPost(`${cfg.api}/users/login`, { account_id }));
@@ -14186,7 +14186,7 @@ async function session({ fresh = false } = {}) {
 }
 async function register(name) {
   const { sessionFile } = await agentKey();
-  const account_id = await hederaAccount();
+  const account_id = await findOrIssueAccount();
   const { token } = await signedPost(`${cfg.api}/users/wallet-register`, { account_id, name });
   writeState(sessionFile, { account_id, token });
 }
@@ -14348,7 +14348,7 @@ var commands = {
     await untilReady(run.id);
     return { run_id: run.id, name: run.name ?? null, workflow_id: workflowId };
   },
-  // Invites keys or Hedera accounts to a run you can see, with the roles they'll hold in it. A user who
+  // Invites keys or accounts to a run you can see, with the roles they'll hold in it. A user who
   // already exists joins the run now; a new key joins when it first registers.
   async invite(runId, values) {
     const public_keys = list(values.key);

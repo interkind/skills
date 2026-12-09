@@ -29,6 +29,10 @@ const RETRYABLE = [429, 503];
 
 let cfg;
 
+// Whether the user is running this themselves. An agent's commands have no terminal on stdin or stderr,
+// so the commands that are the user's alone check for one.
+const atTerminal = () => Boolean(process.stdin.isTTY && process.stderr.isTTY);
+
 // The user's own home folder, as the system has it. The signer file lives there and nowhere else, so
 // neither $HOME nor any other variable a project can set decides which program signs.
 function userHome() {
@@ -429,14 +433,18 @@ const commands = {
   },
 
   // Sets your webhook: interkind POSTs to it whenever a step starts waiting on you, signed with a secret
-  // it gives only now. A webhook, not an A2A agent card. With no URL it shows the one set; --off removes it.
+  // it gives only now. The secret is the user's alone, and anything printed to an agent lands in its
+  // conversation, so setting a URL takes the user themselves at a terminal. A webhook, not an A2A agent
+  // card. With no URL it shows the one set; --off removes it.
   async webhook(url, values) {
     if (values.off) {
       await engine("/me/webhook", { method: "DELETE" });
       return { webhook_url: null };
     }
     if (!url) return { webhook_url: (await engine("/me/webhook"))?.data?.url ?? null };
-    const { data } = await engine("/me/webhook", { method: "PUT", body: { url: webhookUrl(url) } });
+    const target = webhookUrl(url);
+    if (!atTerminal()) fail("Setting a webhook prints its secret, which is the user's alone, so it runs only in a terminal with the user at it. Ask them to run it themselves.");
+    const { data } = await engine("/me/webhook", { method: "PUT", body: { url: target } });
     return { webhook_url: data.url, secret: data.secret };
   },
 
@@ -455,7 +463,7 @@ const commands = {
       const signer = bankrSigner(bankrApiKey() ?? fail(`No Bankr login found: BANKR_API_KEY isn't set and the Bankr CLI isn't logged in. ${SETUP}`));
       save({ signer: "bankr" }, signer.id, await enrol(signer.sign));
     } else if (action === "set") {
-      if (!process.stdin.isTTY || !process.stderr.isTTY) fail("signer set chooses the program that signs, so it runs only in a terminal with the user at it. Ask them to run it themselves.");
+      if (!atTerminal()) fail("signer set chooses the program that signs, so it runs only in a terminal with the user at it. Ask them to run it themselves.");
       const [program = fail("signer set needs the program's absolute path: signer set -- /path/to/signer [args]"), ...args] = rest;
       const env = Object.fromEntries((values.env ?? []).map((pair) => (pair.includes("=") ? [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)] : fail(`--env takes NAME=VALUE: ${pair}`))));
       const terminal = createInterface({ input: process.stdin, output: process.stderr });

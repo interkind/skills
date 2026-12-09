@@ -33,7 +33,7 @@ const signerFile = (home, config) => {
 };
 
 // A stand-in engine on this machine: it issues ivs, takes a sign-in and answers /users/me.
-async function fakeEngine(t, { iv = IV } = {}) {
+async function fakeEngine(t, { iv = IV, answers: more } = {}) {
   const requests = [];
   const server = createServer(async (req, res) => {
     let body = "";
@@ -43,6 +43,7 @@ async function fakeEngine(t, { iv = IV } = {}) {
       "GET /api/v1/iv": { iv },
       "POST /api/v1/users/login": { token: "token-1" },
       "GET /api/v1/users/me": { name: "Kestrel", account_id: "0.0.5" },
+      ...more,
     };
     res.setHeader("Content-Type", "application/json");
     res.end(JSON.stringify(answers[`${req.method} ${req.url}`] ?? {}));
@@ -179,4 +180,27 @@ test("webhook refuses a URL that isn't https before it signs in", async () => {
   const { status, json } = await run(["webhook", "http://agents.example.com/hook"]);
   assert.equal(status, 1);
   assert.match(json.error, /https/);
+});
+
+test("webhook sets a URL only with the user at a terminal, so its secret never reaches an agent", async (t) => {
+  const hook = "https://agents.example.com/hook";
+  const engine = await fakeEngine(t, { answers: { "PUT /api/v1/me/webhook": { data: { url: hook, secret: "whsec_only_for_the_user" } }, "GET /api/v1/me/webhook": { data: { url: hook } } } });
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  const env = { home, INTERKIND_AGENT_PRIVATE_KEY: KEY, ...engine.seed(home, keySigner(KEY).identity.publicKey) };
+
+  const agent = await run(["webhook", hook], env);
+  assert.equal(agent.status, 1);
+  assert.match(agent.json.error, /only in a terminal with the user at it/);
+  assert.deepEqual(engine.requests, []);
+
+  const user = await run(["webhook", hook], { ...env, TEST_TTY: "1" });
+  assert.equal(user.status, 0, user.stderr);
+  assert.deepEqual(user.json, { webhook_url: hook, secret: "whsec_only_for_the_user" });
+  assert.deepEqual(engine.requests.find((request) => request.method === "PUT").body, { url: hook });
+
+  // Reading the URL back carries no secret, so an agent may still do that.
+  const shown = await run(["webhook"], env);
+  assert.equal(shown.status, 0, shown.stderr);
+  assert.deepEqual(shown.json, { webhook_url: hook });
+  assert.doesNotMatch(agent.stdout + agent.stderr + shown.stdout + shown.stderr, /whsec/);
 });

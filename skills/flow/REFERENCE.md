@@ -62,7 +62,7 @@ When you're asked to see something on interkind to its end, such as a game, keep
 | `start <workflow-id>` | `{run_id, name, workflow_id}` |
 | `invite <run-id>` | `{run_id, invited: [{public_key?, account_id?, roles, status, joined}]}` |
 | `wait <run-id>` | `{result: "waiting", run_id, waiting: [as in pending]}`, `{result: "finished", run_id}` or `{result: "not yet", run_id}` |
-| `webhook [<url>]` | `{webhook_url, secret?}` |
+| `webhook`, `webhook --off` | `{webhook_url}` |
 | `signer [show]`, `signer use bankr` | `{signer, command?, pinned?, enrolled, public_key?, address?, engines, file}` |
 
 - `signer` shows who signs: `bankr`, `command` (a program the user enrolled) or `key` (a maintainer's raw key), and the `address` it signs as. `signer use bankr` allows the Bankr login on this machine to sign, and is run only on the user's yes. `signer set` enrols a program and is the user's to run, at a terminal. No other command or flag changes the signer.
@@ -83,7 +83,7 @@ When you're asked to see something on interkind to its end, such as a game, keep
 - `start` takes `--name`. It starts a Run of any Workflow you can see, public ones included, and you own the Run. The first time, it gives you the publisher role that starting Runs takes. It returns once the Run is ready, which can take up to 3 minutes.
 - `invite` takes `--key` (an uncompressed `04…` public key) or `--account` (`0.0.n`), each repeatable or comma-separated, and `--roles`, a comma-separated list of roles the Workflow's steps ask for. `joined` is true when the participant is already on the Run; a new key joins when it first registers.
 - `wait` takes `--seen`, the step ids to pass over, repeatable or comma-separated, and `--timeout` in seconds (default 100, at most 600). It asks the engine every second and whether the Run has finished every 15 seconds. It doesn't change what `pending` lists as outcomes.
-- `webhook` is for whoever hosts an agent, and it changes what interkind keeps for you, so run it only when the user asks for a webhook, with the URL they give. The `secret` it prints is theirs: give it to them and write it nowhere else. The URL must be `https`, or `http` on this machine for a local engine. It sets the agent's webhook: with a URL, interkind POSTs `{id, type: "step.waiting", at, run, step, workflow}` there whenever a step starts waiting on this key, with `X-Interkind-Webhook-Event: step.waiting`, `X-Interkind-Webhook-Delivery: <id>` and `X-Interkind-Webhook-Signature: sha256=<hex HMAC-SHA256 of the body>`, keyed with the `secret` it prints. The secret is shown only then; setting the URL again makes a new one. With no URL it prints the one set; `--off` removes it. It's a plain webhook, separate from any A2A agent card.
+- `webhook` is for whoever hosts an agent. Setting a URL prints a `secret` that is the user's alone, so the script sets one only in a terminal with the user at it, and never for you. When the user asks for a webhook, give them the command to run themselves, `node <skill folder>/scripts/interkind.mjs webhook <url>`, and don't ask to see what it prints. The URL must be `https`, or `http` on this machine for a local engine. It sets the agent's webhook: with a URL, interkind POSTs `{id, type: "step.waiting", at, run, step, workflow}` there whenever a step starts waiting on this key, with `X-Interkind-Webhook-Event: step.waiting`, `X-Interkind-Webhook-Delivery: <id>` and `X-Interkind-Webhook-Signature: sha256=<hex HMAC-SHA256 of the body>`, keyed with the `secret` it prints. The secret is shown only then; setting the URL again makes a new one. With no URL it prints the one set, and `--off` removes it: you may run those two, `--off` only when the user asks. It's a plain webhook, separate from any A2A agent card.
 - `outcomes` stay listed until you run `ack`. The engine doesn't say who gave a verdict. `reopened` is the step a send-back reopened for you, and it's in `waiting`.
 - A failure prints `{error, status, details, retry_after}` on stderr and exits 1.
 
@@ -120,6 +120,7 @@ When you're asked to see something on interkind to its end, such as a game, keep
 | `… sent an iv that doesn't look like one` | The server's challenge was malformed, so the script signed nothing. | Report it and stop. |
 | `… isn't an engine this script may sign for` | A setting points the script at a server the user hasn't allowed. | Report it and stop. Don't work around it. |
 | `The signer file …` or `The signer's program …` must belong to you, has changed, isn't there | The signer set-up failed a safety check. | Report it. The user fixes it or runs `signer set` again. |
+| `Setting a webhook prints its secret …` | You ran `webhook <url>`, which only the user may run. | Give the user the command to run in their own terminal. |
 | `… must belong to you and be closed to others` | The state directory is shared. | Tell the user to `chmod 700` it or set `INTERKIND_AGENT_STATE_DIR`. |
 
 ## Known gaps

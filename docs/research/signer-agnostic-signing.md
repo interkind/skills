@@ -2,7 +2,7 @@
 
 Research note, 2026-12-08. The repo had no notes convention, so this file starts `docs/research/`.
 
-What shipped differs in a few places, and [docs/signers.md](../signers.md) and `tools/flow/README.md` are the record of that: the signed text carries no network line and the signer gets no `display` block, the script picks the newer text when the engine's `/iv` answer offers it, and step submits and the ensure-account service keep the older text for now.
+What shipped is the signer side, and [docs/signers.md](../signers.md) and `tools/flow/README.md` are the record of it. The signer gets no `display` block. The v1 message proposed below did not ship: it needs the engine to verify it, and that change is on hold, so every request still signs the iv and the data's hash, and the findings about what that text leaves unnamed stay open.
 
 Scope and limits. Current behaviour comes from reading `tools/flow/src`, `tools/flow/README.md` and `skills/flow`. Nothing was run against a network service. Engine behaviour is taken from the README, not from engine source. Every external claim links the page that owns it. Anything I could not confirm on a primary source is marked unverified. Statements marked "analysis" are my reading of the code and were not tested.
 

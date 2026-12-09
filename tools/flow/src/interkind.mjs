@@ -120,12 +120,11 @@ async function withBackoff(call) {
 }
 
 // The engine issues ivs at /iv. The ensure-account service issues its own at the same URL it's posted to.
-// `named` asks for the signed text that names the engine and the request, where the engine takes it.
-async function signedPost(url, data, { ivUrl = `${cfg.api}/iv`, kind = "engine", named = false } = {}) {
+async function signedPost(url, data, { ivUrl = `${cfg.api}/iv`, kind = "engine" } = {}) {
   const identity = agentKey();
   return withBackoff(async () => {
     const challenge = await request(ivUrl);
-    const headers = await proofHeaders({ signer: cfg.signer, identity, url, data, challenge, kind, named });
+    const headers = await proofHeaders({ signer: cfg.signer, identity, url, data, challenge, kind });
     return request(url, { method: "POST", headers, body: { data } });
   });
 }
@@ -181,7 +180,7 @@ async function session({ fresh = false } = {}) {
   const account_id = cached.account_id ?? (await hederaAccount());
   let token;
   try {
-    ({ token } = await signedPost(`${cfg.api}/users/login`, { account_id }, { named: true }));
+    ({ token } = await signedPost(`${cfg.api}/users/login`, { account_id }));
   } catch (error) {
     if (!NOT_REGISTERED.test(error.message)) throw error;
     const unregistered = new Error('You aren\'t registered with interkind yet. In one short question, ask the user whether you may create your own account under a name you propose, then run register --name "<name>".');
@@ -195,7 +194,7 @@ async function session({ fresh = false } = {}) {
 async function register(name) {
   const { sessionFile } = await agentKey();
   const account_id = await hederaAccount();
-  const { token } = await signedPost(`${cfg.api}/users/wallet-register`, { account_id, name }, { named: true });
+  const { token } = await signedPost(`${cfg.api}/users/wallet-register`, { account_id, name });
   writeState(sessionFile, { account_id, token });
 }
 

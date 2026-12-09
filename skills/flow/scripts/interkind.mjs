@@ -12560,13 +12560,6 @@ function parsePrivateKey(raw) {
 var dataHash = (data) => createHash("sha256").update((0, import_canonicalize.default)(data)).digest("hex");
 var IV_SHAPE = { engine: /^[0-9a-f]{32,128}$/, identity: /^[0-9a-f]{32}\.[0-9]{10,16}\.[0-9a-f]{64}$/ };
 var checkIv = (iv, kind) => typeof iv === "string" && IV_SHAPE[kind].test(iv) ? iv : fail(`The ${kind === "engine" ? "engine" : "ensure-account service"} sent an iv that doesn't look like one, so nothing was signed.`);
-var SIGNED_REQUEST_V1 = "interkind-v1";
-function signedRequestText({ audience, target, action, dataHash: hash, iv }) {
-  const lines = ["interkind signed request v1", `audience: ${audience}`, `target: ${target}`, ...action ? [`action: ${action}`] : [], ...hash ? [`data-sha256: ${hash}`] : [], `iv: ${iv}`];
-  if (action && !/^[A-Za-z0-9_.:-]{1,64}$/.test(action)) fail(`An action can't be signed with these characters: ${action}`);
-  if (lines.some((line) => /[^\x20-\x7E]/.test(line))) fail("A signed request can only hold printable ASCII.");
-  return lines.join("\n");
-}
 function allowedUrl(raw, allowed, name) {
   const parse = (value) => {
     try {
@@ -13955,20 +13948,18 @@ async function checkedSignature(answer, message, publicKey) {
   const match = (await signers(answer, message)).find((signer) => signer.publicKey.toLowerCase() === publicKey.toLowerCase());
   return match?.signature ?? fail("The signer answered with a signature from another key than the one enrolled. The user sets the signer up again (REFERENCE.md's Setup section).");
 }
-async function proofHeaders({ signer, identity, url, data, action, challenge: challenge2, kind = "engine", named = false }) {
+async function proofHeaders({ signer, identity, url, data, action, challenge: challenge2, kind = "engine" }) {
   const iv = checkIv(challenge2?.iv, kind);
   const { origin, pathname } = new URL(url);
   const request2 = { audience: origin, target: `POST ${pathname}`, action, data_sha256: dataHash(data), iv };
-  const format2 = named && Array.isArray(challenge2.signature_formats) && challenge2.signature_formats.includes(SIGNED_REQUEST_V1) ? SIGNED_REQUEST_V1 : "legacy";
-  const message = format2 === "legacy" ? iv + request2.data_sha256 : signedRequestText({ ...request2, dataHash: request2.data_sha256 });
-  const answer = await signer.sign(message, { format: format2, request: request2, data, key: { public_key: identity.publicKey, address: identity.address } });
+  const message = iv + request2.data_sha256;
+  const answer = await signer.sign(message, { format: "request", request: request2, data, key: { public_key: identity.publicKey, address: identity.address } });
   const signature = await checkedSignature(answer, message, identity.publicKey);
   return {
     "X-IV": iv,
     "X-Signature": Buffer.from(signature.slice(2), "hex").toString("base64"),
     "X-Public-Key": identity.publicKey,
-    "X-Algorithm": "ecdsa",
-    ...format2 !== "legacy" && { "X-Signature-Format": format2 }
+    "X-Algorithm": "ecdsa"
   };
 }
 async function enrol(sign2) {
@@ -14110,11 +14101,11 @@ async function withBackoff(call) {
     }
   }
 }
-async function signedPost(url, data, { ivUrl = `${cfg.api}/iv`, kind = "engine", named = false } = {}) {
+async function signedPost(url, data, { ivUrl = `${cfg.api}/iv`, kind = "engine" } = {}) {
   const identity = agentKey();
   return withBackoff(async () => {
     const challenge2 = await request(ivUrl);
-    const headers = await proofHeaders({ signer: cfg.signer, identity, url, data, challenge: challenge2, kind, named });
+    const headers = await proofHeaders({ signer: cfg.signer, identity, url, data, challenge: challenge2, kind });
     return request(url, { method: "POST", headers, body: { data } });
   });
 }
@@ -14156,7 +14147,7 @@ async function session({ fresh = false } = {}) {
   const account_id = cached.account_id ?? await hederaAccount();
   let token;
   try {
-    ({ token } = await signedPost(`${cfg.api}/users/login`, { account_id }, { named: true }));
+    ({ token } = await signedPost(`${cfg.api}/users/login`, { account_id }));
   } catch (error) {
     if (!NOT_REGISTERED.test(error.message)) throw error;
     const unregistered = new Error(`You aren't registered with interkind yet. In one short question, ask the user whether you may create your own account under a name you propose, then run register --name "<name>".`);
@@ -14168,7 +14159,7 @@ async function session({ fresh = false } = {}) {
 async function register(name) {
   const { sessionFile } = await agentKey();
   const account_id = await hederaAccount();
-  const { token } = await signedPost(`${cfg.api}/users/wallet-register`, { account_id, name }, { named: true });
+  const { token } = await signedPost(`${cfg.api}/users/wallet-register`, { account_id, name });
   writeState(sessionFile, { account_id, token });
 }
 async function engine(path, { method = "GET", action, data, body } = {}) {

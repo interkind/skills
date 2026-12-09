@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { hashMessage, recoverPublicKey } from "viem";
 import { privateKeyToAccount, publicKeyToAddress } from "viem/accounts";
-import { ApiError, SIGNED_REQUEST_V1, checkIv, dataHash, fail, parsePrivateKey, signedRequestText } from "./lib.mjs";
+import { ApiError, checkIv, dataHash, fail, parsePrivateKey } from "./lib.mjs";
 
 const BANKR_API = "https://api.bankr.bot";
 // How long one signature may take. A command the agent runs is cut off at about two minutes.
@@ -212,23 +212,21 @@ export async function checkedSignature(answer, message, publicKey) {
 }
 
 // The headers that prove a request came from the agent's key. This builds every byte of the signed text
-// itself: the server's part is its iv, held to its shape first. `named` asks for the text that names the
-// engine and the request, which is used when the engine's challenge says it takes it. The signer is told
-// what the text is for, so one that checks or shows what it signs has more to go on than the bytes.
-export async function proofHeaders({ signer, identity, url, data, action, challenge, kind = "engine", named = false }) {
+// itself, the iv and then the data's hash: the server's part is its iv, held to its shape first. The
+// signer is told what the text is for, so one that checks or shows what it signs has more to go on than
+// the bytes.
+export async function proofHeaders({ signer, identity, url, data, action, challenge, kind = "engine" }) {
   const iv = checkIv(challenge?.iv, kind);
   const { origin, pathname } = new URL(url);
   const request = { audience: origin, target: `POST ${pathname}`, action, data_sha256: dataHash(data), iv };
-  const format = named && Array.isArray(challenge.signature_formats) && challenge.signature_formats.includes(SIGNED_REQUEST_V1) ? SIGNED_REQUEST_V1 : "legacy";
-  const message = format === "legacy" ? iv + request.data_sha256 : signedRequestText({ ...request, dataHash: request.data_sha256 });
-  const answer = await signer.sign(message, { format, request, data, key: { public_key: identity.publicKey, address: identity.address } });
+  const message = iv + request.data_sha256;
+  const answer = await signer.sign(message, { format: "request", request, data, key: { public_key: identity.publicKey, address: identity.address } });
   const signature = await checkedSignature(answer, message, identity.publicKey);
   return {
     "X-IV": iv,
     "X-Signature": Buffer.from(signature.slice(2), "hex").toString("base64"),
     "X-Public-Key": identity.publicKey,
     "X-Algorithm": "ecdsa",
-    ...(format !== "legacy" && { "X-Signature-Format": format }),
   };
 }
 

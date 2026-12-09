@@ -62,8 +62,7 @@ export function parsePrivateKey(raw) {
 // The hex SHA-256 of the RFC 8785 canonical JSON of `data`, which every signed text carries.
 export const dataHash = (data) => createHash("sha256").update(canonicalize(data)).digest("hex");
 
-// The older signed text, which names nothing but the iv and the data: the ensure-account service and
-// step submits still take only this one. An iv is single use, even on failure.
+// The signed text: the iv, then the data's hash. An iv is single use, even on failure.
 export const signedText = (iv, data) => iv + dataHash(data);
 
 // What an iv looks like from each service. The iv is the one part of a signed text the server chooses,
@@ -71,17 +70,6 @@ export const signedText = (iv, data) => iv + dataHash(data);
 // ensure-account service), which spells nothing another site would take for a message of its own.
 const IV_SHAPE = { engine: /^[0-9a-f]{32,128}$/, identity: /^[0-9a-f]{32}\.[0-9]{10,16}\.[0-9a-f]{64}$/ };
 export const checkIv = (iv, kind) => (typeof iv === "string" && IV_SHAPE[kind].test(iv) ? iv : fail(`The ${kind === "engine" ? "engine" : "ensure-account service"} sent an iv that doesn't look like one, so nothing was signed.`));
-
-// The signed text that names what it's for: the engine it's sent to, the request, the action and the
-// data. The engine builds the same text from its own address and the request it received, so a signature
-// made for one engine, route or action is no use on another, or anywhere else.
-export const SIGNED_REQUEST_V1 = "interkind-v1";
-export function signedRequestText({ audience, target, action, dataHash: hash, iv }) {
-  const lines = ["interkind signed request v1", `audience: ${audience}`, `target: ${target}`, ...(action ? [`action: ${action}`] : []), ...(hash ? [`data-sha256: ${hash}`] : []), `iv: ${iv}`];
-  if (action && !/^[A-Za-z0-9_.:-]{1,64}$/.test(action)) fail(`An action can't be signed with these characters: ${action}`);
-  if (lines.some((line) => /[^\x20-\x7E]/.test(line))) fail("A signed request can only hold printable ASCII.");
-  return lines.join("\n");
-}
 
 // The engines the script may talk to and sign for: interkind's testnet, this machine (a local engine),
 // and any the user listed in their signer file. The environment can pick among them and no further, so

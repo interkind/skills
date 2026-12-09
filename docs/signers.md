@@ -42,8 +42,8 @@ One JSON object on stdin, then stdin closes:
   "interkind_signer": 1,
   "op": "sign",
   "scheme": "eip191",
-  "format": "interkind-v1",
-  "message": "interkind signed request v1\naudience: https://test-os.dovu.earth\ntarget: POST /api/v1/users/login\ndata-sha256: 6f1c...\niv: 9d2e...",
+  "format": "request",
+  "message": "9d2e...6f1c...",
   "digest": "0x...",
   "request": {
     "audience": "https://test-os.dovu.earth",
@@ -58,8 +58,8 @@ One JSON object on stdin, then stdin closes:
 
 - `message` is the text to sign with EIP-191 `personal_sign`. Sign its bytes as text. Don't read it as hex.
 - `digest` is the 32 bytes that signature is over: keccak-256 of `"\x19Ethereum Signed Message:\n" + length + message`. A signer for a key that signs only digests can sign this. A careful one computes it from `message` itself.
-- `format` says which text `message` is. See [What gets signed](#what-gets-signed). During enrolment it is `enrolment`, and `request`, `data` and `key` are absent.
-- `request` and `data` are what the message was built from, so a signer that checks or logs what it signs can rebuild it. `request.action` is present on a step submit.
+- `format` is `request` for the text under [What gets signed](#what-gets-signed). During enrolment it is `enrolment`, and `request`, `data` and `key` are absent.
+- `request` and `data` say what the signature is for. `message` is `request.iv` followed by `request.data_sha256`, the hex SHA-256 of `data` as canonical JSON, so a signer that checks or logs what it signs can rebuild it. `request.audience`, `request.target` and, on a step submit, `request.action` are the script's word for where the request goes. They aren't part of the signed text.
 - `key` is the key the script expects the signature to come from.
 
 ### What it answers
@@ -96,21 +96,7 @@ To refuse, answer with an error and any exit code:
 
 The script builds every byte of the text itself. A server contributes only its `iv`, a single-use challenge, and the script refuses one that isn't the plain hex (and, from the account service, digits and dots) it expects.
 
-| `format` | Text | Used for |
-| :- | :- | :- |
-| `interkind-v1` | The lines below | Sign-in and registration, once the engine says it accepts it |
-| `legacy` | The `iv` followed by the hex SHA-256 of the data's canonical JSON (RFC 8785) | Step submits and creating the Hedera account, and sign-in on an engine that hasn't the newer text yet |
-
-```
-interkind signed request v1
-audience: <the engine's origin>
-target: <METHOD> <path>
-action: <action>             only when the request has one
-data-sha256: <hex SHA-256 of the data's canonical JSON>
-iv: <iv>
-```
-
-The engine builds the same text from its own configured address and the request it received. A signature made for one engine, route or action is no use on another, or to any other service.
+The text is the `iv` followed by the hex SHA-256 of the data's canonical JSON (RFC 8785). Sign-in, registration, step submits and creating the Hedera account all sign it. It doesn't name the engine, the route or the action.
 
 ## What the script checks
 

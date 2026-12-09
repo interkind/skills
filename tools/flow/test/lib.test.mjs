@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createHash } from "node:crypto";
 import { hashMessage, recoverMessageAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { allowedUrl, checkIv, dataHash, describe as describeStep, lineOf, outcomeOf, parsePrivateKey, prepare, signedRequestText, signedText, validate, waitFor, waitingOf, webhookUrl, workflowOf } from "../src/lib.mjs";
+import { allowedUrl, checkIv, dataHash, describe as describeStep, lineOf, outcomeOf, parsePrivateKey, prepare, signedText, validate, waitFor, waitingOf, webhookUrl, workflowOf } from "../src/lib.mjs";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -104,25 +104,8 @@ test("proofHeaders personal_signs the iv and data hash with the agent's key", as
   assert.equal(headers["X-Public-Key"], privateKeyToAccount(KEY).publicKey.slice(2));
   assert.equal(headers["X-Algorithm"], "ecdsa");
   assert.equal(headers["X-Chain-Id"], undefined);
-  assert.equal(headers["X-Signature-Format"], undefined);
   assert.equal(signatureOf(headers).length, 2 + 65 * 2);
   assert.equal(await recoverMessageAddress({ message: signedText(IV, { a: 1.5, b: "two", c: true }), signature: signatureOf(headers) }), signer.identity.address);
-});
-
-test("proofHeaders names the engine and the request once the engine's challenge says it takes that", async () => {
-  const signer = keySigner(KEY);
-  const data = { account_id: "0.0.5" };
-  const ask = { signer, identity: signer.identity, url: "https://engine.example/api/v1/users/login", data, named: true };
-  const named = await proofHeaders({ ...ask, challenge: { iv: IV, signature_formats: ["interkind-v1"] } });
-  assert.equal(named["X-Signature-Format"], "interkind-v1");
-  const message = `interkind signed request v1\naudience: https://engine.example\ntarget: POST /api/v1/users/login\ndata-sha256: ${dataHash(data)}\niv: ${IV}`;
-  assert.equal(await recoverMessageAddress({ message, signature: signatureOf(named) }), signer.identity.address);
-  // An engine that doesn't offer it yet still gets the older text, and a step submit always does.
-  const older = await proofHeaders({ ...ask, challenge: { iv: IV } });
-  assert.equal(older["X-Signature-Format"], undefined);
-  assert.equal(await recoverMessageAddress({ message: signedText(IV, data), signature: signatureOf(older) }), signer.identity.address);
-  const step = await proofHeaders({ ...ask, named: false, challenge: { iv: IV, signature_formats: ["interkind-v1"] } });
-  assert.equal(step["X-Signature-Format"], undefined);
 });
 
 test("proofHeaders signs nothing when the iv isn't shaped like one", async () => {
@@ -141,14 +124,6 @@ test("checkIv knows the engine's iv and the ensure-account service's", () => {
   assert.equal(checkIv(stamped, "identity"), stamped);
   assert.throws(() => checkIv(stamped, "engine"), /engine sent an iv/);
   assert.throws(() => checkIv(IV, "identity"), /ensure-account service sent an iv/);
-});
-
-test("signedRequestText is the text the engine rebuilds, line for line", () => {
-  const fields = { audience: "https://engine.example", target: "POST /api/v1/workflow-block-instances/7", dataHash: "d".repeat(64), iv: IV };
-  assert.equal(signedRequestText({ ...fields, action: "approved" }), `interkind signed request v1\naudience: https://engine.example\ntarget: POST /api/v1/workflow-block-instances/7\naction: approved\ndata-sha256: ${"d".repeat(64)}\niv: ${IV}`);
-  assert.equal(signedRequestText(fields).split("\n").length, 5);
-  assert.throws(() => signedRequestText({ ...fields, action: "approved\niv: other" }), /can't be signed/);
-  assert.throws(() => signedRequestText({ ...fields, target: "POST /café" }), /printable ASCII/);
 });
 
 test("allowedUrl takes the testnet, this machine and engines the user listed, and nothing else", () => {
@@ -280,9 +255,8 @@ test("commandSigner hands the program one JSON request and reads its signature, 
   process.env.SECRET_IN_THE_AGENTS_ENVIRONMENT = "leak";
   const identity = keySigner(KEY).identity;
   const data = { account_id: "0.0.5" };
-  const headers = await proofHeaders({ signer, identity, url: "https://engine.example/api/v1/users/login", data, challenge: { iv: IV, signature_formats: ["interkind-v1"] }, named: true });
+  const headers = await proofHeaders({ signer, identity, url: "https://engine.example/api/v1/users/login", data, challenge: { iv: IV } });
   delete process.env.SECRET_IN_THE_AGENTS_ENVIRONMENT;
-  assert.equal(headers["X-Signature-Format"], "interkind-v1");
   const [{ request, env, cwd }] = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
   assert.deepEqual(env.filter((name) => !name.startsWith("__")), ["HOME", "PATH", "SIGNER_KEY", "SIGNER_LOG"]);
   assert.equal(realpathSync(cwd), realpathSync(home));
@@ -294,12 +268,13 @@ test("commandSigner hands the program one JSON request and reads its signature, 
       scheme: "eip191",
       message: undefined,
       digest: undefined,
-      format: "interkind-v1",
+      format: "request",
       request: { audience: "https://engine.example", target: "POST /api/v1/users/login", data_sha256: dataHash(data), iv: IV },
       data,
       key: { public_key: identity.publicKey, address: identity.address },
     },
   );
+  assert.equal(request.message, signedText(IV, data));
   assert.equal(request.digest, hashMessage(request.message));
   assert.equal(await recoverMessageAddress({ message: request.message, signature: signatureOf(headers) }), identity.address);
 });

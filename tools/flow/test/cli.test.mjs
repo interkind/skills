@@ -33,14 +33,14 @@ const signerFile = (home, config) => {
 };
 
 // A stand-in engine on this machine: it issues ivs, takes a sign-in and answers /users/me.
-async function fakeEngine(t, { formats, iv = IV } = {}) {
+async function fakeEngine(t, { iv = IV } = {}) {
   const requests = [];
   const server = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
     requests.push({ method: req.method, path: req.url, headers: req.headers, body: body ? JSON.parse(body) : undefined });
     const answers = {
-      "GET /api/v1/iv": { iv, ...(formats && { signature_formats: formats }) },
+      "GET /api/v1/iv": { iv },
       "POST /api/v1/users/login": { token: "token-1" },
       "GET /api/v1/users/me": { name: "Kestrel", account_id: "0.0.5" },
     };
@@ -103,21 +103,17 @@ test("signer use bankr enrols the Bankr login's key in the user's signer file, a
   assert.deepEqual(engine.requests.slice(sent).map((request) => `${request.method} ${request.path}`), ["GET /api/v1/iv"]);
 });
 
-test("sign-in names the engine and the request once the engine says it takes that, and the older text until then", async (t) => {
+test("sign-in signs the engine's iv and the data's hash", async (t) => {
   const identity = keySigner(KEY).identity;
   const data = { account_id: "0.0.5" };
-  for (const formats of [["interkind-v1"], undefined]) {
-    const engine = await fakeEngine(t, { formats });
-    const home = mkdtempSync(join(tmpdir(), "home-"));
-    const { status, json, stderr } = await run(["whoami"], { home, INTERKIND_AGENT_PRIVATE_KEY: KEY, ...engine.seed(home, identity.publicKey) });
-    assert.equal(status, 0, stderr);
-    assert.deepEqual({ name: json.name, account_id: json.account_id, public_key: json.public_key }, { name: "Kestrel", account_id: "0.0.5", public_key: identity.publicKey });
-    const login = engine.requests.find((request) => request.path === "/api/v1/users/login");
-    assert.deepEqual(login.body, { data });
-    assert.equal(login.headers["x-signature-format"], formats?.[0]);
-    const message = formats ? `interkind signed request v1\naudience: ${engine.url}\ntarget: POST /api/v1/users/login\ndata-sha256: ${dataHash(data)}\niv: ${IV}` : signedText(IV, data);
-    assert.equal(await recoverMessageAddress({ message, signature: signatureOf(login) }), identity.address);
-  }
+  const engine = await fakeEngine(t);
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  const { status, json, stderr } = await run(["whoami"], { home, INTERKIND_AGENT_PRIVATE_KEY: KEY, ...engine.seed(home, identity.publicKey) });
+  assert.equal(status, 0, stderr);
+  assert.deepEqual({ name: json.name, account_id: json.account_id, public_key: json.public_key }, { name: "Kestrel", account_id: "0.0.5", public_key: identity.publicKey });
+  const login = engine.requests.find((request) => request.path === "/api/v1/users/login");
+  assert.deepEqual(login.body, { data });
+  assert.equal(await recoverMessageAddress({ message: signedText(IV, data), signature: signatureOf(login) }), identity.address);
 });
 
 test("an iv that isn't shaped like one is never signed", async (t) => {
@@ -143,7 +139,7 @@ test("the environment can't point the script at an engine the user hasn't listed
 });
 
 test("a program the user enrolled signs, and nothing in the environment swaps it out", { skip: !process.getuid }, async (t) => {
-  const engine = await fakeEngine(t, { formats: ["interkind-v1"] });
+  const engine = await fakeEngine(t);
   const home = mkdtempSync(join(tmpdir(), "home-"));
   const identity = keySigner(KEY).identity;
   const log = join(home, "log.jsonl");
@@ -153,7 +149,7 @@ test("a program the user enrolled signs, and nothing in the environment swaps it
   assert.equal(json.public_key, identity.publicKey);
   const [{ request }] = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
   assert.deepEqual(request.request, { audience: engine.url, target: "POST /api/v1/users/login", data_sha256: dataHash({ account_id: "0.0.5" }), iv: IV });
-  assert.equal(request.format, "interkind-v1");
+  assert.equal(request.format, "request");
 
   const shown = await run(["signer", "show"], { home });
   assert.deepEqual({ signer: shown.json.signer, command: shown.json.command, pinned: shown.json.pinned, enrolled: shown.json.enrolled }, { signer: "command", command: [FIXTURE], pinned: false, enrolled: true });

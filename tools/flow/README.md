@@ -64,7 +64,7 @@ The script always uses Hedera testnet: chain id 296 and its public mirror node.
    - A 503 carries `Retry-After`. The script waits and asks again.
    - A new account takes a few seconds to reach the mirror node, and Registration checks it there, so the script waits up to 30 seconds for the mirror node to show it.
    - At Registration the engine asks the mirror node whether the signing key controls the account: the account's key must equal yours, or its EVM address must equal your key's. An account found or issued this way always passes.
-2. **Token.** A signed `POST /users/login` with `{account_id}` and no other identifier, in the text that names the engine when the engine offers it (see [Signing](#signing)). The engine checks the signature against the user that identifier names and signs in that same user. If that fails with "user not found", the key isn't registered: the script stops and tells the agent to ask the user whether it may have its own account, then run `register` with a name it makes up, which sends a signed `POST /users/wallet-register` with `{account_id, name}`. Both return a Sanctum bearer token. A user with no email gets a token that lasts an hour, so on a 401 the script signs in again once.
+2. **Token.** A signed `POST /users/login` with `{account_id}` and no other identifier (see [Signing](#signing)). The engine checks the signature against the user that identifier names and signs in that same user. If that fails with "user not found", the key isn't registered: the script stops and tells the agent to ask the user whether it may have its own account, then run `register` with a name it makes up, which sends a signed `POST /users/wallet-register` with `{account_id, name}`. Both return a Sanctum bearer token. A user with no email gets a token that lasts an hour, so on a 401 the script signs in again once.
 
 Registration and sign-in allow 10 a minute per IP, a step push 120 a minute per user, and everything else 1200 a minute per signed-in user or 300 per IP. The ensure-account service has its own limits. Registration also answers 503 while another registration of the same account is under way, or when the mirror node can't be reached. On a 429 or 503 the script waits for `Retry-After`, or 2, 4 and 8 seconds when there isn't one, and runs the whole call again with a fresh iv. After four tries it gives up and prints the error.
 
@@ -87,9 +87,7 @@ The engine checks every signature against the **latest** key stored on the user.
 Each signed request:
 
 - fetches its own iv from `GET /iv` (the ensure-account service issues its own at the URL it's posted to). An iv is single use, lasts 10 minutes and is spent even when the request fails. The script signs only an iv of the expected shape: 64 hex characters from the engine, and `<32 hex>.<expiry in ms>.<64 hex>` from the ensure-account service. The iv is the one part of the text the server chooses, and hex spells nothing another site would accept.
-- signs one of two texts:
-  - `interkind-v1`, for sign-in and registration when the engine's `/iv` answer lists it in `signature_formats`. It names the engine's origin, the method and path, the action if any, the data hash and the iv, one per line (see [docs/signers.md](../../docs/signers.md#what-gets-signed)). The engine builds the same text from its configured audience and the request, so a relayed or retargeted signature fails. The script sends `X-Signature-Format: interkind-v1`.
-  - the older text, `iv + sha256hex(canonical JSON of data)`, where the canonical JSON is RFC 8785. Step submits use it because stored proofs are verified from the iv and the content hash alone, by `@dovuofficial/auth` among others, and those verifiers don't read the newer text yet. The ensure-account service takes only this one. The action isn't signed in it.
+- signs `iv + sha256hex(canonical JSON of data)`, where the canonical JSON is RFC 8785. The text doesn't name the engine, the route or the action.
 - sends these headers, and no `X-Chain-Id`, because `personal_sign` doesn't sign over a chain:
 
   | Header | Value |
@@ -98,7 +96,6 @@ Each signed request:
   | `X-Signature` | base64 of the 65-byte r‖s‖v signature |
   | `X-Public-Key` | the uncompressed `04…` key, without `0x` |
   | `X-Algorithm` | `ecdsa` |
-  | `X-Signature-Format` | `interkind-v1`, only with that text |
 
 The engine changes the request before it checks the signature. `prepare()` settles each change before signing, so the engine checks what the agent signed:
 

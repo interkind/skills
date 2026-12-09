@@ -20,12 +20,13 @@ import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
-import { ApiError, DECISIONS, TESTNET, allowedUrl, describe, fail, kindOf, lineOf, outcomeOf, prepare, runName, validate, waitFor, waitingOf, webhookUrl, workflowOf } from "./lib.mjs";
+import { ApiError, DECISIONS, ENGINES, TESTNET, allowedUrl, chooseEngine, describe, fail, kindOf, lineOf, outcomeOf, prepare, runName, validate, waitFor, waitingOf, webhookUrl, workflowOf } from "./lib.mjs";
 import { SIGNER_FILE, bankrApiKey, bankrSigner, enrol, enrolCommand, proofHeaders, readSignerConfig, resolveSigner, writeSignerConfig } from "./signer.mjs";
 
 const MAX_TRIES = 4;
 // Statuses that mean "try the same call again": throttled, or the engine can't tell yet.
 const RETRYABLE = [429, 503];
+const PROBE_SECONDS = 4;
 
 let cfg;
 
@@ -48,9 +49,12 @@ function configure() {
   const home = userHome();
   const configDir = join(home, ".interkind");
   const config = readSignerConfig(configDir);
-  const allowed = [TESTNET.engine, TESTNET.identity, ...(config?.engines ?? [])];
+  const allowed = [...Object.values(ENGINES), TESTNET.identity, ...(config?.engines ?? [])];
+  const named = env("INTERKIND_ENGINE_URL");
   return {
-    api: `${allowedUrl(env("INTERKIND_ENGINE_URL", TESTNET.engine), allowed, "INTERKIND_ENGINE_URL").replace(/\/+$/, "")}/api/v1`,
+    api: `${allowedUrl(named ?? ENGINES.production, allowed, "INTERKIND_ENGINE_URL").replace(/\/+$/, "")}/api/v1`,
+    // An engine named in the environment is used as given. Otherwise settleEngine() picks one.
+    engineNamed: Boolean(named),
     networkName: TESTNET.network,
     mirror: TESTNET.mirror,
     home,
@@ -60,6 +64,23 @@ function configure() {
     identityUrl: allowedUrl(env("INTERKIND_IDENTITY_URL", TESTNET.identity), allowed, "INTERKIND_IDENTITY_URL"),
     stateDir: env("INTERKIND_AGENT_STATE_DIR", configDir),
   };
+}
+
+// Whether an engine is there at all. Any answer under 500 says yes: this asks if it's up, not what it holds.
+const online = (origin) =>
+  fetch(`${origin}/up`, { signal: AbortSignal.timeout(PROBE_SECONDS * 1000) }).then(
+    (res) => res.status < 500,
+    () => false,
+  );
+
+// Settles which engine this command works on, before anything else is sent, so one command never
+// straddles two. Production comes first. While it's offline the script works on staging and says so,
+// because an account or Run on one engine isn't on the other.
+async function settleEngine() {
+  if (cfg.engineNamed) return;
+  const { origin, fallback } = await chooseEngine(online);
+  cfg.api = `${origin}/api/v1`;
+  if (fallback) cfg.note = `${new URL(ENGINES.production).host} isn't answering, so this ran on interkind's staging engine, ${new URL(origin).host}. Accounts and Runs there are separate from production's.`;
 }
 
 const SETUP = "REFERENCE.md's Setup section says what to do.";
@@ -480,7 +501,7 @@ const commands = {
       enrolled: Boolean(enrolled),
       public_key: enrolled?.public_key,
       address: enrolled?.address,
-      engines: [TESTNET.engine, ...(cfg.config?.engines ?? [])],
+      engines: [...Object.values(ENGINES), ...(cfg.config?.engines ?? [])],
       file: join(cfg.configDir, SIGNER_FILE),
     };
   },
@@ -515,8 +536,11 @@ try {
   const run = commands[command] ?? fail(`Unknown command "${command ?? ""}". Use one of: ${Object.keys(commands).join(", ")}.`);
   if (["show", "submit", "start", "invite", "wait"].includes(command) && !id) fail(`${command} needs an id.`);
   cfg = configure();
+  // `signer` never talks to an engine, so it doesn't wait to find one.
+  if (command !== "signer") await settleEngine();
   console.log(JSON.stringify(await run(id, values, rest), null, 2));
+  if (cfg.note) console.error(`note: ${cfg.note}`);
 } catch (error) {
-  console.error(JSON.stringify({ error: error.message, status: error.status, details: error.details, retry_after: error.retryAfter }, null, 2));
+  console.error(JSON.stringify({ error: error.message, status: error.status, details: error.details, retry_after: error.retryAfter, note: cfg?.note }, null, 2));
   process.exit(1);
 }

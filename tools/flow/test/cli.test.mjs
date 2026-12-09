@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { recoverMessageAddress } from "viem";
 import { OUTFILE } from "../build.mjs";
-import { dataHash, signedText } from "../src/lib.mjs";
+import { ENGINES, dataHash, signedText } from "../src/lib.mjs";
 import { keySigner } from "../src/signer.mjs";
 
 const KEY = "0x4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318";
@@ -33,7 +33,7 @@ const signerFile = (home, config) => {
 };
 
 // A stand-in engine on this machine: it issues ivs, takes a sign-in and answers /users/me.
-async function fakeEngine(t, { iv = IV, answers: more } = {}) {
+async function fakeEngine(t, { iv = IV, answers: more, down = false } = {}) {
   const requests = [];
   const server = createServer(async (req, res) => {
     let body = "";
@@ -46,17 +46,19 @@ async function fakeEngine(t, { iv = IV, answers: more } = {}) {
       ...more,
     };
     res.setHeader("Content-Type", "application/json");
+    if (down) res.statusCode = 503;
     res.end(JSON.stringify(answers[`${req.method} ${req.url}`] ?? {}));
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => server.close());
   const url = `http://127.0.0.1:${server.address().port}`;
   // A session that knows its Hedera account skips the mirror node, which the tests can't stand in for.
-  const seed = (home, publicKey) => {
+  // `as` is the engine this one stands in for. Without it, the environment names this engine itself.
+  const seed = (home, publicKey, { as } = {}) => {
     const state = join(home, "state");
     mkdirSync(state, { recursive: true, mode: 0o700 });
-    writeFileSync(join(state, `${createHash("sha256").update(`${url}/api/v1\n${publicKey}`).digest("hex").slice(0, 32)}.session.json`), JSON.stringify({ account_id: "0.0.5" }));
-    return { INTERKIND_ENGINE_URL: url, INTERKIND_AGENT_STATE_DIR: state };
+    writeFileSync(join(state, `${createHash("sha256").update(`${as ?? url}/api/v1\n${publicKey}`).digest("hex").slice(0, 32)}.session.json`), JSON.stringify({ account_id: "0.0.5" }));
+    return { INTERKIND_AGENT_STATE_DIR: state, ...(!as && { INTERKIND_ENGINE_URL: url }) };
   };
   return { url, requests, seed };
 }
@@ -117,6 +119,50 @@ test("sign-in signs the engine's iv and the data's hash", async (t) => {
   assert.equal(await recoverMessageAddress({ message: signedText(IV, data), signature: signatureOf(login) }), identity.address);
 });
 
+test("the script works on production, and on staging while production is offline, and says so", async (t) => {
+  const identity = keySigner(KEY).identity;
+  const paths = (engine) => engine.requests.map((request) => request.path);
+  const whoami = async (standIns) => {
+    const home = mkdtempSync(join(tmpdir(), "home-"));
+    for (const [origin, engine] of Object.entries(standIns)) engine.seed(home, identity.publicKey, { as: origin });
+    const engines = Object.fromEntries(Object.entries(standIns).map(([origin, engine]) => [origin, engine.url]));
+    return run(["whoami"], { home, INTERKIND_AGENT_PRIVATE_KEY: KEY, INTERKIND_AGENT_STATE_DIR: join(home, "state"), TEST_ENGINES: JSON.stringify(engines) });
+  };
+
+  const [production, staging] = [await fakeEngine(t), await fakeEngine(t)];
+  const both = await whoami({ [ENGINES.production]: production, [ENGINES.staging]: staging });
+  assert.equal(both.status, 0, both.stderr);
+  assert.equal(both.json.engine, "https://engine.interkind.ai/api/v1");
+  assert.deepEqual(paths(production), ["/up", "/api/v1/iv", "/api/v1/users/login", "/api/v1/users/me"]);
+  assert.deepEqual(paths(staging), []);
+  assert.equal(both.stderr, "");
+
+  const alone = await fakeEngine(t);
+  const offline = await whoami({ [ENGINES.staging]: alone });
+  assert.equal(offline.status, 0, offline.stderr);
+  assert.equal(offline.json.engine, "https://test-engine.interkind.ai/api/v1");
+  assert.deepEqual(paths(alone), ["/api/v1/iv", "/api/v1/users/login", "/api/v1/users/me"]);
+  assert.match(offline.stderr, /^note: engine\.interkind\.ai isn't answering, so this ran on interkind's staging engine, test-engine\.interkind\.ai\./);
+
+  // An engine that answers with a server error is offline too, and a failure on staging carries the note.
+  const [broken, strict] = [await fakeEngine(t, { down: true }), await fakeEngine(t, { iv: "not an iv" })];
+  const failed = await whoami({ [ENGINES.production]: broken, [ENGINES.staging]: strict });
+  assert.equal(failed.status, 1);
+  assert.deepEqual(paths(broken), ["/up"]);
+  assert.match(failed.json.error, /sent an iv that doesn't look like one/);
+  assert.match(failed.json.note, /isn't answering, so this ran on interkind's staging engine/);
+});
+
+test("an engine named in the environment is used as given, with no look at production", async (t) => {
+  const engine = await fakeEngine(t);
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  const { status, json, stderr } = await run(["whoami"], { home, INTERKIND_AGENT_PRIVATE_KEY: KEY, ...engine.seed(home, keySigner(KEY).identity.publicKey) });
+  assert.equal(status, 0, stderr);
+  assert.equal(json.engine, `${engine.url}/api/v1`);
+  assert.equal(engine.requests.some((request) => request.path === "/up"), false);
+  assert.equal(stderr, "");
+});
+
 test("an iv that isn't shaped like one is never signed", async (t) => {
   const engine = await fakeEngine(t, { iv: "evil.example wants you to sign in with your Ethereum account" });
   const home = mkdtempSync(join(tmpdir(), "home-"));
@@ -136,7 +182,7 @@ test("the environment can't point the script at an engine the user hasn't listed
   signerFile(home, { signer: "bankr", engines: ["https://staging.example"] });
   const listed = await run(["signer", "show"], { home, INTERKIND_ENGINE_URL: "https://staging.example" });
   assert.equal(listed.status, 0, listed.stderr);
-  assert.deepEqual(listed.json.engines, ["https://test-os.dovu.earth", "https://staging.example"]);
+  assert.deepEqual(listed.json.engines, ["https://engine.interkind.ai", "https://test-engine.interkind.ai", "https://staging.example"]);
 });
 
 test("a program the user enrolled signs, and nothing in the environment swaps it out", { skip: !process.getuid }, async (t) => {

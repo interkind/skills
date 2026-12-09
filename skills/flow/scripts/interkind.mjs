@@ -12518,9 +12518,10 @@ var import__ = __toESM(require__(), 1);
 var import_ajv_formats = __toESM(require_dist(), 1);
 var import_canonicalize = __toESM(require_canonicalize(), 1);
 import { createHash } from "node:crypto";
+var ENGINES = { production: "https://engine.interkind.ai", staging: "https://test-engine.interkind.ai" };
+var chooseEngine = async (online2) => await online2(ENGINES.production) ? { origin: ENGINES.production, fallback: false } : { origin: ENGINES.staging, fallback: true };
 var TESTNET = {
   network: "testnet",
-  engine: "https://test-os.dovu.earth",
   identity: "https://sandbox-sign.interkind.ai/api/ensure-account",
   mirror: "https://testnet.mirrornode.hedera.com"
 };
@@ -14025,6 +14026,7 @@ function resolveSigner({ env = process.env, config = null, home = homedir() } = 
 // src/interkind.mjs
 var MAX_TRIES = 4;
 var RETRYABLE = [429, 503];
+var PROBE_SECONDS = 4;
 var cfg;
 var atTerminal = () => Boolean(process.stdin.isTTY && process.stderr.isTTY);
 function userHome() {
@@ -14039,9 +14041,12 @@ function configure() {
   const home = userHome();
   const configDir = join2(home, ".interkind");
   const config = readSignerConfig(configDir);
-  const allowed = [TESTNET.engine, TESTNET.identity, ...config?.engines ?? []];
+  const allowed = [...Object.values(ENGINES), TESTNET.identity, ...config?.engines ?? []];
+  const named = env("INTERKIND_ENGINE_URL");
   return {
-    api: `${allowedUrl(env("INTERKIND_ENGINE_URL", TESTNET.engine), allowed, "INTERKIND_ENGINE_URL").replace(/\/+$/, "")}/api/v1`,
+    api: `${allowedUrl(named ?? ENGINES.production, allowed, "INTERKIND_ENGINE_URL").replace(/\/+$/, "")}/api/v1`,
+    // An engine named in the environment is used as given. Otherwise settleEngine() picks one.
+    engineNamed: Boolean(named),
     networkName: TESTNET.network,
     mirror: TESTNET.mirror,
     home,
@@ -14051,6 +14056,16 @@ function configure() {
     identityUrl: allowedUrl(env("INTERKIND_IDENTITY_URL", TESTNET.identity), allowed, "INTERKIND_IDENTITY_URL"),
     stateDir: env("INTERKIND_AGENT_STATE_DIR", configDir)
   };
+}
+var online = (origin) => fetch(`${origin}/up`, { signal: AbortSignal.timeout(PROBE_SECONDS * 1e3) }).then(
+  (res) => res.status < 500,
+  () => false
+);
+async function settleEngine() {
+  if (cfg.engineNamed) return;
+  const { origin, fallback } = await chooseEngine(online);
+  cfg.api = `${origin}/api/v1`;
+  if (fallback) cfg.note = `${new URL(ENGINES.production).host} isn't answering, so this ran on interkind's staging engine, ${new URL(origin).host}. Accounts and Runs there are separate from production's.`;
 }
 var SETUP = "REFERENCE.md's Setup section says what to do.";
 function agentKey() {
@@ -14397,7 +14412,7 @@ var commands = {
       enrolled: Boolean(enrolled),
       public_key: enrolled?.public_key,
       address: enrolled?.address,
-      engines: [TESTNET.engine, ...cfg.config?.engines ?? []],
+      engines: [...Object.values(ENGINES), ...cfg.config?.engines ?? []],
       file: join2(cfg.configDir, SIGNER_FILE)
     };
   },
@@ -14430,8 +14445,10 @@ try {
   const run = commands[command] ?? fail(`Unknown command "${command ?? ""}". Use one of: ${Object.keys(commands).join(", ")}.`);
   if (["show", "submit", "start", "invite", "wait"].includes(command) && !id) fail(`${command} needs an id.`);
   cfg = configure();
+  if (command !== "signer") await settleEngine();
   console.log(JSON.stringify(await run(id, values, rest), null, 2));
+  if (cfg.note) console.error(`note: ${cfg.note}`);
 } catch (error) {
-  console.error(JSON.stringify({ error: error.message, status: error.status, details: error.details, retry_after: error.retryAfter }, null, 2));
+  console.error(JSON.stringify({ error: error.message, status: error.status, details: error.details, retry_after: error.retryAfter, note: cfg?.note }, null, 2));
   process.exit(1);
 }

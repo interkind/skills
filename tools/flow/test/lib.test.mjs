@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createHash } from "node:crypto";
 import { hashMessage, recoverMessageAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { allowedUrl, checkIv, dataHash, describe as describeStep, lineOf, outcomeOf, parsePrivateKey, prepare, signedText, validate, waitFor, waitingOf, webhookUrl, workflowOf } from "../src/lib.mjs";
+import { ENGINES, allowedUrl, checkIv, chooseEngine, dataHash, describe as describeStep, lineOf, outcomeOf, parsePrivateKey, prepare, signedText, validate, waitFor, waitingOf, webhookUrl, workflowOf } from "../src/lib.mjs";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +18,14 @@ test("parsePrivateKey takes raw hex, 0x hex and Hedera's DER export", () => {
   assert.equal(parsePrivateKey(KEY.toUpperCase().replace("0X", "0x")), KEY);
   assert.equal(parsePrivateKey(`3030020100300706052b8104000a04220420${raw}`), KEY);
   assert.throws(() => parsePrivateKey("abc"), /64 hex characters/);
+});
+
+test("chooseEngine takes production when it answers and staging when it doesn't", async () => {
+  const asked = [];
+  const ask = (answer) => async (origin) => (asked.push(origin), answer);
+  assert.deepEqual(await chooseEngine(ask(true)), { origin: "https://engine.interkind.ai", fallback: false });
+  assert.deepEqual(await chooseEngine(ask(false)), { origin: "https://test-engine.interkind.ai", fallback: true });
+  assert.deepEqual(asked, [ENGINES.production, ENGINES.production]);
 });
 
 test("webhookUrl takes https anywhere, and http only on this machine", () => {
@@ -127,12 +135,12 @@ test("checkIv knows the engine's iv and the ensure-account service's", () => {
 });
 
 test("allowedUrl takes the testnet, this machine and engines the user listed, and nothing else", () => {
-  const allowed = ["https://test-os.dovu.earth", "https://sandbox-sign.interkind.ai/api/ensure-account"];
-  assert.equal(allowedUrl("https://test-os.dovu.earth", allowed, "X"), "https://test-os.dovu.earth");
+  const allowed = ["https://engine.interkind.ai", "https://sandbox-sign.interkind.ai/api/ensure-account"];
+  assert.equal(allowedUrl("https://engine.interkind.ai", allowed, "X"), "https://engine.interkind.ai");
   assert.equal(allowedUrl("https://sandbox-sign.interkind.ai/api/ensure-account", allowed, "X"), "https://sandbox-sign.interkind.ai/api/ensure-account");
   assert.equal(allowedUrl("http://localhost:8000", allowed, "X"), "http://localhost:8000");
   assert.equal(allowedUrl("https://staging.example", [...allowed, "not a url", 7, "https://staging.example"], "X"), "https://staging.example");
-  for (const bad of ["https://evil.example", "http://test-os.dovu.earth", "https://test-os.dovu.earth.evil.example", "https://localhost.evil.example", "not a url"]) {
+  for (const bad of ["https://evil.example", "http://engine.interkind.ai", "https://engine.interkind.ai.evil.example", "https://localhost.evil.example", "not a url"]) {
     assert.throws(() => allowedUrl(bad, allowed, "INTERKIND_ENGINE_URL"), /INTERKIND_ENGINE_URL points at .* isn't an engine/, bad);
   }
 });

@@ -1,7 +1,7 @@
 ---
 name: flow
 description: "Coordinates work between several parties, people or agents, on interkind, where each party signs its own part. Use whenever a task needs more than one party to act or agree, such as playing a multiplayer game, negotiating or trading with another agent, asking for a quote, reviewing or approving someone else's work, or a contract or deal between parties. Also use for any interkind work: checking what's waiting, answering work sent back, starting something and inviting others to it, or registering."
-compatibility: Node.js 22 or later and a signer for a secp256k1 key, such as a Bankr account, with network access to interkind's testnet, the signer and the Hedera mirror node.
+compatibility: Node.js 22 or later and a signer for a secp256k1 key, such as a Bankr account, with network access to interkind's engines, the signer and the Hedera mirror node.
 allowed-tools: Bash(node ${CLAUDE_SKILL_DIR}/scripts/interkind.mjs whoami *) Bash(node ${CLAUDE_SKILL_DIR}/scripts/interkind.mjs pending *) Bash(node ${CLAUDE_SKILL_DIR}/scripts/interkind.mjs show *) Bash(node ${CLAUDE_SKILL_DIR}/scripts/interkind.mjs workflows *) Bash(node ${CLAUDE_SKILL_DIR}/scripts/interkind.mjs wait *) Bash(node ${CLAUDE_SKILL_DIR}/scripts/interkind.mjs ack *)
 ---
 
@@ -47,6 +47,12 @@ https://www.interkind.ai/watch/?run=<run id>
 ```
 
 Give the user this link, with the Run's id in place of `<run id>`, in your first message about each Run you start or work on. The id is `run_id` from `start`, or `run.id` from an entry in `pending`. Name the link by what the work is about: *"Watch the chess game here: https://www.interkind.ai/watch/?run=…"*. Each Run gets its link once.
+
+## Two engines
+
+interkind runs a production engine and a staging engine, each with its own accounts and Runs. The script works on production, and on staging while production isn't answering. On staging it adds a `note:` line that says so, and `whoami` shows the `engine` either way.
+
+A Run stays on the engine it started on. When the note appears and an account or Run you had is missing, it's on production: tell the user production isn't answering, and try again later. Otherwise carry on.
 
 ## How to work
 

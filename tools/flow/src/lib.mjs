@@ -4,11 +4,17 @@ import addFormats from "ajv-formats";
 import canonicalize from "canonicalize";
 import { createHash } from "node:crypto";
 
-// interkind's public testnet. A maintainer points the client at another engine with INTERKIND_ENGINE_URL
-// and INTERKIND_IDENTITY_URL; agents never set them.
+// interkind's engines. The script works on production, and on staging while production is offline. The
+// two hold separate accounts and Runs. A maintainer points the client at one engine, or another one, with
+// INTERKIND_ENGINE_URL; agents never set it.
+export const ENGINES = { production: "https://engine.interkind.ai", staging: "https://test-engine.interkind.ai" };
+// Which engine a command works on: production when it answers, staging when it doesn't. `online` asks one
+// engine whether it's there.
+export const chooseEngine = async (online) => ((await online(ENGINES.production)) ? { origin: ENGINES.production, fallback: false } : { origin: ENGINES.staging, fallback: true });
+// Hedera's testnet, where the script creates and looks up accounts whichever engine it's on. A maintainer
+// points it at another ensure-account service with INTERKIND_IDENTITY_URL.
 export const TESTNET = {
   network: "testnet",
-  engine: "https://test-os.dovu.earth",
   identity: "https://sandbox-sign.interkind.ai/api/ensure-account",
   mirror: "https://testnet.mirrornode.hedera.com",
 };
@@ -71,7 +77,7 @@ export const signedText = (iv, data) => iv + dataHash(data);
 const IV_SHAPE = { engine: /^[0-9a-f]{32,128}$/, identity: /^[0-9a-f]{32}\.[0-9]{10,16}\.[0-9a-f]{64}$/ };
 export const checkIv = (iv, kind) => (typeof iv === "string" && IV_SHAPE[kind].test(iv) ? iv : fail(`The ${kind === "engine" ? "engine" : "ensure-account service"} sent an iv that doesn't look like one, so nothing was signed.`));
 
-// The engines the script may talk to and sign for: interkind's testnet, this machine (a local engine),
+// The engines the script may talk to and sign for: interkind's own two, this machine (a local engine),
 // and any the user listed in their signer file. The environment can pick among them and no further, so
 // a project's settings can't point the signer at a server of their own.
 export function allowedUrl(raw, allowed, name) {

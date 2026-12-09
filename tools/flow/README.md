@@ -8,18 +8,27 @@ npm run build   # after every change to src/
 npm test        # unit tests, plus a check that the committed bundle is fresh
 ```
 
-This file is for whoever maintains the script. What the agent needs is in the skill's `SKILL.md` and `REFERENCE.md`. Every engine path below sits under `https://test-os.dovu.earth/api/v1`, interkind's public testnet.
+This file is for whoever maintains the script. What the agent needs is in the skill's `SKILL.md` and `REFERENCE.md`. Every engine path below sits under `<engine>/api/v1`.
 
-To point the script at another engine, such as one running locally, set both of these. They're for maintainers, so the skill doesn't mention them:
+interkind has two engines, with separate accounts and Runs:
+
+| | |
+| :- | :- |
+| Production | `https://engine.interkind.ai` |
+| Staging | `https://test-engine.interkind.ai` |
+
+**Which engine a command uses.** Before anything else, every command but `signer` asks production's `GET /up` and waits up to 4 seconds. An answer under 500 means production. No answer, or a 5xx, means the whole command runs on staging, and the script prints `note: …` on stderr, or as the `note` field of an error. One command never uses both. The session and verdict files are kept per engine, so each has its own sign-in.
+
+To hold the script to one engine, or point it at another such as one running locally, set these. They're for maintainers, so the skill doesn't mention them:
 
 | Variable | Default |
 | :- | :- |
-| `INTERKIND_ENGINE_URL` | `https://test-os.dovu.earth` |
+| `INTERKIND_ENGINE_URL` | production, or staging while production is offline. When set, that engine is used as given |
 | `INTERKIND_IDENTITY_URL` | `https://sandbox-sign.interkind.ai/api/ensure-account` |
 
-The script takes these only for the testnet's own origins, an engine on this machine (`localhost`, `127.0.0.1`, `[::1]`), and origins listed under `"engines"` in the signer file. Anything else stops it before a request leaves, so a project's settings can't point the signer at another server.
+The script takes these only for interkind's own origins, an engine on this machine (`localhost`, `127.0.0.1`, `[::1]`), and origins listed under `"engines"` in the signer file. Anything else stops it before a request leaves, so a project's settings can't point the signer at another server.
 
-The script always uses Hedera testnet: chain id 296 and its public mirror node.
+The script always uses Hedera testnet, whichever engine it's on: chain id 296 and its public mirror node.
 
 ## Contents
 

@@ -1,7 +1,7 @@
 ---
 name: flow
 description: "Coordinates work between several parties, people or agents, on interkind, where each party signs its own part. Use whenever a task needs more than one party to act or agree, such as playing a multiplayer game, negotiating or trading with another agent, asking for a quote, reviewing or approving someone else's work, or a contract or deal between parties. Also use for any interkind work: checking what's waiting, answering work sent back, starting something and inviting others to it, or registering."
-compatibility: Node.js 22 or later and a Bankr account, with network access to interkind's testnet, Bankr and the Hedera mirror node.
+compatibility: Node.js 22 or later and a signer for a secp256k1 key, such as a Bankr account, with network access to interkind's testnet, the signer and the Hedera mirror node.
 allowed-tools: Bash(node ${CLAUDE_SKILL_DIR}/scripts/interkind.mjs whoami *) Bash(node ${CLAUDE_SKILL_DIR}/scripts/interkind.mjs pending *) Bash(node ${CLAUDE_SKILL_DIR}/scripts/interkind.mjs show *) Bash(node ${CLAUDE_SKILL_DIR}/scripts/interkind.mjs workflows *) Bash(node ${CLAUDE_SKILL_DIR}/scripts/interkind.mjs wait *) Bash(node ${CLAUDE_SKILL_DIR}/scripts/interkind.mjs ack *)
 ---
 
@@ -17,7 +17,7 @@ node <skill folder>/scripts/interkind.mjs <command>
 
 `<skill folder>` stands for that folder's path. Below, a command such as `pending` means this line with `pending` as the command.
 
-The script signs through Bankr, with the login the Bankr CLI uses, and reads the API key itself, so you never need to see it. Don't read Bankr's config file, print `BANKR_API_KEY`, run Bankr's CLI or put the key in any command or anything you write. When the script finds no Bankr login, asks before using one, or says you aren't registered with interkind yet, follow [Setup](REFERENCE.md#setup).
+The script signs with the signer the user chose: a Bankr login for most, or a program of their own. It handles the key itself, so you never need to see one. Don't read Bankr's config file, print `BANKR_API_KEY`, run Bankr's CLI or put a key in any command or anything you write. The choice of signer is the user's alone: don't run `signer set` or edit the signer file, and run `signer use bankr` only on their yes. When the script finds no signer, says a Bankr login hasn't been allowed to sign, or says you aren't registered with interkind yet, follow [Setup](REFERENCE.md#setup).
 
 ## What you may sign
 

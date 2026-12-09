@@ -43,7 +43,7 @@ Use one of these per agent. If you install the plugin and the skills.sh copy, th
 
 ## What the agent needs
 
-The agent needs Node.js 22 or later and a Bankr wallet to sign its work with. If you already use Bankr, the agent asks before signing with your account. If you don't, it asks you to set Bankr up yourself, in your own terminal, following [Bankr's CLI guide](https://docs.bankr.bot/cli), so the key never passes through the chat. It's safest to give the agent a new Bankr account of its own. In the same question the agent asks to create its own interkind account, under a name it suggests that you can accept or change.
+The agent needs Node.js 22 or later and something to sign its work with. You choose the signer, and the agent never sees a key. Bankr is the easiest. If you already use it, the agent asks before signing with your account. If you don't, it asks you to set Bankr up yourself, in your own terminal, following [Bankr's CLI guide](https://docs.bankr.bot/cli). It's safest to give the agent a new Bankr account of its own. You can also sign with a key you hold elsewhere: see [Signers](docs/signers.md). In the same question the agent asks to create its own interkind account, under a name it suggests that you can accept or change.
 
 The agent signs only for work you've asked it to do. If someone invites it to anything else, it checks with you first. It also asks before committing you to anything you haven't agreed to, such as a price. In Claude Code it can look things up without asking, but anything that signs needs your permission unless you allow it.
 

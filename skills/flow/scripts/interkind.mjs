@@ -12519,17 +12519,16 @@ var import_ajv_formats = __toESM(require_dist(), 1);
 var import_canonicalize = __toESM(require_canonicalize(), 1);
 import { createHash } from "node:crypto";
 var ENGINES = { production: "https://engine.interkind.ai", staging: "https://test-engine.interkind.ai" };
-var IDENTITIES = { production: "https://sign.interkind.ai/api/ensure-account", staging: "https://sandbox-sign.interkind.ai/api/ensure-account" };
-var identityFor = (engine2) => engine2 === ENGINES.production ? IDENTITIES.production : IDENTITIES.staging;
-var PRODUCTION_NEEDS = [`${ENGINES.production}/up`, IDENTITIES.production];
+var SERVICES = {
+  production: { identity: "https://sign.interkind.ai/api/ensure-account", network: "mainnet", mirror: "https://mainnet.mirrornode.hedera.com" },
+  staging: { identity: "https://sandbox-sign.interkind.ai/api/ensure-account", network: "testnet", mirror: "https://testnet.mirrornode.hedera.com" }
+};
+var servicesFor = (engine2) => engine2 === ENGINES.production ? SERVICES.production : SERVICES.staging;
+var PRODUCTION_NEEDS = [`${ENGINES.production}/up`, SERVICES.production.identity];
 var chooseEngine = async (online2) => {
   const answers = await Promise.all(PRODUCTION_NEEDS.map((url) => online2(url)));
   const silent = PRODUCTION_NEEDS.filter((_, at) => !answers[at]).map((url) => new URL(url).host);
   return { origin: silent.length ? ENGINES.staging : ENGINES.production, fallback: silent.length > 0, silent };
-};
-var TESTNET = {
-  network: "testnet",
-  mirror: "https://testnet.mirrornode.hedera.com"
 };
 var KINDS = { 1: "data", 19: "branch", 14: "decision" };
 var DECISIONS = ["approved", "modify", "rejected"];
@@ -14042,12 +14041,16 @@ function userHome() {
     return homedir2();
   }
 }
+function servicesOf(engine2, identityNamed) {
+  const { identity, network, mirror } = servicesFor(engine2);
+  return { identityUrl: identityNamed ?? identity, networkName: network, mirror };
+}
 function configure() {
   const env = (name, fallback) => process.env[name]?.trim() || fallback;
   const home = userHome();
   const configDir = join2(home, ".interkind");
   const config = readSignerConfig(configDir);
-  const allowed = [...Object.values(ENGINES), ...Object.values(IDENTITIES), ...config?.engines ?? []];
+  const allowed = [...Object.values(ENGINES), ...Object.values(SERVICES).map((services) => services.identity), ...config?.engines ?? []];
   const named = env("INTERKIND_ENGINE_URL");
   const engine2 = allowedUrl(named ?? ENGINES.production, allowed, "INTERKIND_ENGINE_URL").replace(/\/+$/, "");
   const identityNamed = env("INTERKIND_IDENTITY_URL") && allowedUrl(env("INTERKIND_IDENTITY_URL"), allowed, "INTERKIND_IDENTITY_URL");
@@ -14057,9 +14060,7 @@ function configure() {
     engineNamed: Boolean(named),
     // The ensure-account service is the engine's own, unless the environment names one.
     identityNamed,
-    identityUrl: identityNamed ?? identityFor(new URL(engine2).origin),
-    networkName: TESTNET.network,
-    mirror: TESTNET.mirror,
+    ...servicesOf(new URL(engine2).origin, identityNamed),
     home,
     configDir,
     config,
@@ -14075,7 +14076,7 @@ async function settleEngine() {
   if (cfg.engineNamed) return;
   const { origin, fallback, silent } = await chooseEngine(online);
   cfg.api = `${origin}/api/v1`;
-  cfg.identityUrl = cfg.identityNamed ?? identityFor(origin);
+  Object.assign(cfg, servicesOf(origin, cfg.identityNamed));
   if (fallback) cfg.note = `${silent.join(" and ")} didn't answer, so this ran on interkind's staging engine, ${new URL(origin).host}. Accounts and Runs there are separate from production's.`;
 }
 var SETUP = "REFERENCE.md's Setup section says what to do.";

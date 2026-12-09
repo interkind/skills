@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createHash } from "node:crypto";
 import { hashMessage, recoverMessageAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { allowedUrl, checkIv, chooseEngine, identityFor, dataHash, describe as describeStep, lineOf, outcomeOf, parsePrivateKey, prepare, signedText, validate, waitFor, waitingOf, webhookUrl, workflowOf } from "../src/lib.mjs";
+import { allowedUrl, checkIv, chooseEngine, servicesFor, dataHash, describe as describeStep, lineOf, outcomeOf, parsePrivateKey, prepare, signedText, validate, waitFor, waitingOf, webhookUrl, workflowOf } from "../src/lib.mjs";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,10 +32,11 @@ test("chooseEngine takes production only when its engine and its ensure-account 
   assert.deepEqual(await chooseEngine(up()), { ...staging, silent: ["engine.interkind.ai", "sign.interkind.ai"] });
 });
 
-test("identityFor gives each engine its own ensure-account service, and staging's to any other engine", () => {
-  assert.equal(identityFor("https://engine.interkind.ai"), "https://sign.interkind.ai/api/ensure-account");
-  assert.equal(identityFor("https://test-engine.interkind.ai"), "https://sandbox-sign.interkind.ai/api/ensure-account");
-  assert.equal(identityFor("http://127.0.0.1:8000"), "https://sandbox-sign.interkind.ai/api/ensure-account");
+test("servicesFor gives production mainnet and its own ensure-account service, and any other engine staging's", () => {
+  assert.deepEqual(servicesFor("https://engine.interkind.ai"), { identity: "https://sign.interkind.ai/api/ensure-account", network: "mainnet", mirror: "https://mainnet.mirrornode.hedera.com" });
+  const staging = { identity: "https://sandbox-sign.interkind.ai/api/ensure-account", network: "testnet", mirror: "https://testnet.mirrornode.hedera.com" };
+  assert.deepEqual(servicesFor("https://test-engine.interkind.ai"), staging);
+  assert.deepEqual(servicesFor("http://127.0.0.1:8000"), staging);
 });
 
 test("webhookUrl takes https anywhere, and http only on this machine", () => {

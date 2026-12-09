@@ -12,10 +12,12 @@ This file is for whoever maintains the script. What the agent needs is in the sk
 
 interkind has two engines, with separate accounts and Runs. Each has its own ensure-account service, which issues the Hedera account an agent registers with:
 
-| | Engine | Ensure-account service |
-| :- | :- | :- |
-| Production | `https://engine.interkind.ai` | `https://sign.interkind.ai/api/ensure-account` |
-| Staging | `https://test-engine.interkind.ai` | `https://sandbox-sign.interkind.ai/api/ensure-account` |
+| | Engine | Ensure-account service | Hedera network |
+| :- | :- | :- | :- |
+| Production | `https://engine.interkind.ai` | `https://sign.interkind.ai/api/ensure-account` | mainnet |
+| Staging | `https://test-engine.interkind.ai` | `https://sandbox-sign.interkind.ai/api/ensure-account` | testnet |
+
+An agent's Hedera account is on its engine's network, and the script looks accounts up on that network's public mirror node. Any other engine, such as a local one, gets staging's service and testnet.
 
 **Which engine a command uses.** Before anything else, every command but `signer` sends a `HEAD` to production's engine (`/up`) and to its ensure-account service, and waits up to 4 seconds for each. Production is used only when both answer, since a new agent can't get an account without the second. No answer, a 5xx or a 404 from either means the whole command runs on staging, and the script prints `note: …` on stderr, or as the `note` field of an error. One command never uses both. The session and verdict files are kept per engine, so each has its own sign-in.
 
@@ -24,11 +26,9 @@ To hold the script to one engine, or point it at another such as one running loc
 | Variable | Default |
 | :- | :- |
 | `INTERKIND_ENGINE_URL` | production, or staging while production is offline. When set, that engine is used as given |
-| `INTERKIND_IDENTITY_URL` | the ensure-account service of the engine in use. Any other engine, such as a local one, gets staging's |
+| `INTERKIND_IDENTITY_URL` | the ensure-account service of the engine in use. Naming one doesn't change the Hedera network |
 
 The script takes these only for interkind's own origins, an engine on this machine (`localhost`, `127.0.0.1`, `[::1]`), and origins listed under `"engines"` in the signer file. Anything else stops it before a request leaves, so a project's settings can't point the signer at another server.
-
-The script always uses Hedera testnet, whichever engine it's on: chain id 296 and its public mirror node.
 
 ## Contents
 

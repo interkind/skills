@@ -20,7 +20,7 @@ import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
-import { ApiError, DECISIONS, ENGINES, IDENTITIES, TESTNET, allowedUrl, chooseEngine, identityFor, describe, fail, kindOf, lineOf, outcomeOf, prepare, runName, validate, waitFor, waitingOf, webhookUrl, workflowOf } from "./lib.mjs";
+import { ApiError, DECISIONS, ENGINES, SERVICES, allowedUrl, chooseEngine, servicesFor, describe, fail, kindOf, lineOf, outcomeOf, prepare, runName, validate, waitFor, waitingOf, webhookUrl, workflowOf } from "./lib.mjs";
 import { SIGNER_FILE, bankrApiKey, bankrSigner, enrol, enrolCommand, proofHeaders, readSignerConfig, resolveSigner, writeSignerConfig } from "./signer.mjs";
 
 const MAX_TRIES = 4;
@@ -44,12 +44,18 @@ function userHome() {
   }
 }
 
+// The ensure-account service, Hedera network and mirror node that go with an engine.
+function servicesOf(engine, identityNamed) {
+  const { identity, network, mirror } = servicesFor(engine);
+  return { identityUrl: identityNamed ?? identity, networkName: network, mirror };
+}
+
 function configure() {
   const env = (name, fallback) => process.env[name]?.trim() || fallback;
   const home = userHome();
   const configDir = join(home, ".interkind");
   const config = readSignerConfig(configDir);
-  const allowed = [...Object.values(ENGINES), ...Object.values(IDENTITIES), ...(config?.engines ?? [])];
+  const allowed = [...Object.values(ENGINES), ...Object.values(SERVICES).map((services) => services.identity), ...(config?.engines ?? [])];
   const named = env("INTERKIND_ENGINE_URL");
   const engine = allowedUrl(named ?? ENGINES.production, allowed, "INTERKIND_ENGINE_URL").replace(/\/+$/, "");
   const identityNamed = env("INTERKIND_IDENTITY_URL") && allowedUrl(env("INTERKIND_IDENTITY_URL"), allowed, "INTERKIND_IDENTITY_URL");
@@ -59,9 +65,7 @@ function configure() {
     engineNamed: Boolean(named),
     // The ensure-account service is the engine's own, unless the environment names one.
     identityNamed,
-    identityUrl: identityNamed ?? identityFor(new URL(engine).origin),
-    networkName: TESTNET.network,
-    mirror: TESTNET.mirror,
+    ...servicesOf(new URL(engine).origin, identityNamed),
     home,
     configDir,
     config,
@@ -86,7 +90,7 @@ async function settleEngine() {
   if (cfg.engineNamed) return;
   const { origin, fallback, silent } = await chooseEngine(online);
   cfg.api = `${origin}/api/v1`;
-  cfg.identityUrl = cfg.identityNamed ?? identityFor(origin);
+  Object.assign(cfg, servicesOf(origin, cfg.identityNamed));
   if (fallback) cfg.note = `${silent.join(" and ")} didn't answer, so this ran on interkind's staging engine, ${new URL(origin).host}. Accounts and Runs there are separate from production's.`;
 }
 

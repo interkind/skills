@@ -13,13 +13,15 @@
 //   node interkind.mjs invite <run-id> --key <public key> | --account <0.0.n> [--roles <role,role>]
 //   node interkind.mjs wait <run-id> [--seen <id,id>] [--timeout <seconds>]
 //   node interkind.mjs webhook [<url> | --off]
+//   node interkind.mjs signer [show] | use bankr | set [--pin] [--env KEY=VALUE] -- /path/to/signer [args]
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
-import { ApiError, DECISIONS, TESTNET, describe, fail, kindOf, lineOf, outcomeOf, prepare, runName, signedHeaders, validate, waitFor, waitingOf, workflowOf } from "./lib.mjs";
-import { recoverIdentity, signerFromEnv } from "./signer.mjs";
+import { ApiError, DECISIONS, TESTNET, allowedUrl, describe, fail, kindOf, lineOf, outcomeOf, prepare, runName, validate, waitFor, waitingOf, webhookUrl, workflowOf } from "./lib.mjs";
+import { SIGNER_FILE, bankrApiKey, bankrSigner, enrol, enrolCommand, proofHeaders, readSignerConfig, resolveSigner, writeSignerConfig } from "./signer.mjs";
 
 const MAX_TRIES = 4;
 // Statuses that mean "try the same call again": throttled, or the engine can't tell yet.
@@ -27,44 +29,58 @@ const RETRYABLE = [429, 503];
 
 let cfg;
 
+// The user's own home folder, as the system has it. The signer file lives there and nowhere else, so
+// neither $HOME nor any other variable a project can set decides which program signs.
+function userHome() {
+  try {
+    return userInfo().homedir || homedir();
+  } catch {
+    return homedir();
+  }
+}
+
 function configure() {
   const env = (name, fallback) => process.env[name]?.trim() || fallback;
-  const stateDir = env("INTERKIND_AGENT_STATE_DIR", join(homedir(), ".interkind"));
+  const home = userHome();
+  const configDir = join(home, ".interkind");
+  const config = readSignerConfig(configDir);
+  const allowed = [TESTNET.engine, TESTNET.identity, ...(config?.engines ?? [])];
   return {
-    api: `${env("INTERKIND_ENGINE_URL", TESTNET.engine).replace(/\/+$/, "")}/api/v1`,
+    api: `${allowedUrl(env("INTERKIND_ENGINE_URL", TESTNET.engine), allowed, "INTERKIND_ENGINE_URL").replace(/\/+$/, "")}/api/v1`,
     networkName: TESTNET.network,
     mirror: TESTNET.mirror,
-    signer: signerFromEnv(),
-    identityUrl: env("INTERKIND_IDENTITY_URL", TESTNET.identity),
-    stateDir,
+    home,
+    configDir,
+    config,
+    signer: resolveSigner({ config, home }),
+    identityUrl: allowedUrl(env("INTERKIND_IDENTITY_URL", TESTNET.identity), allowed, "INTERKIND_IDENTITY_URL"),
+    stateDir: env("INTERKIND_AGENT_STATE_DIR", configDir),
   };
 }
 
-let keyPromise;
+const SETUP = "REFERENCE.md's Setup section says what to do.";
 
-// The agent's address and public key, and the files its state lives in. A Bankr wallet gives out only
-// its address, so the first run signs a fixed text, recovers the public key from it and keeps it.
-// A Bankr login may be the user's own, so the first run waits for --use-bankr, their go-ahead. The
-// kept public key then shows it was allowed.
+// The agent's address and public key, and the files its state lives in. A maintainer's raw key knows
+// its own. Any other signer signs nothing until the user has enrolled it, which is what puts its key in
+// the signer file: a Bankr login found on the machine may be the user's own, so it waits for their go-ahead.
 function agentKey() {
-  if (!cfg.signer) fail("No Bankr login found: BANKR_API_KEY isn't set and the Bankr CLI isn't logged in. REFERENCE.md's Setup section says what to do.");
-  keyPromise ??= (async () => {
-    let identity = cfg.signer.identity;
-    if (!identity) {
-      const cached = join(cfg.stateDir, `${cfg.signer.id}.wallet.json`);
-      identity = readState(cached);
-      if (!identity.publicKey && !cfg.useBankr) fail("Found a Bankr login that hasn't signed for interkind here before, and it may be the user's. REFERENCE.md's Setup section says what to ask; with their go-ahead, run the command again with --use-bankr.");
-      if (!identity.publicKey) writeState(cached, (identity = await recoverIdentity(cfg.signer.sign)));
-    }
-    const stateId = createHash("sha256").update(`${cfg.api}\n${identity.publicKey}`).digest("hex").slice(0, 32);
-    return {
-      ...identity,
-      // The token can be thrown away; the verdicts already reported can't, so they live apart.
-      sessionFile: join(cfg.stateDir, `${stateId}.session.json`),
-      verdictsFile: join(cfg.stateDir, `${stateId}.verdicts.json`),
-    };
-  })();
-  return keyPromise;
+  if (!cfg.signer) fail(`${cfg.config ? "The signer file names Bankr, but no Bankr login was found" : "No signer is set up, and no Bankr login was found"}: BANKR_API_KEY isn't set and the Bankr CLI isn't logged in. ${SETUP}`);
+  const enrolled = cfg.config?.keys?.[cfg.signer.id];
+  const identity = cfg.signer.identity ?? (enrolled && { address: enrolled.address, publicKey: enrolled.public_key });
+  if (!identity?.publicKey) {
+    fail(
+      cfg.signer.kind === "bankr"
+        ? "Found a Bankr login that hasn't been allowed to sign for interkind here, and it may be the user's. REFERENCE.md's Setup section says what to ask; with their go-ahead, run signer use bankr."
+        : "The signer's program has no key enrolled. The user enrols it again with signer set.",
+    );
+  }
+  const stateId = createHash("sha256").update(`${cfg.api}\n${identity.publicKey}`).digest("hex").slice(0, 32);
+  return {
+    ...identity,
+    // The token can be thrown away; the verdicts already reported can't, so they live apart.
+    sessionFile: join(cfg.stateDir, `${stateId}.session.json`),
+    verdictsFile: join(cfg.stateDir, `${stateId}.verdicts.json`),
+  };
 }
 
 async function request(url, { method = "GET", headers = {}, body } = {}) {
@@ -103,12 +119,13 @@ async function withBackoff(call) {
   }
 }
 
-// The engine issues ivs at /iv. the ensure-account service issues its own at the same URL it's posted to.
-async function signedPost(url, data, ivUrl = `${cfg.api}/iv`) {
+// The engine issues ivs at /iv. The ensure-account service issues its own at the same URL it's posted to.
+async function signedPost(url, data, { ivUrl = `${cfg.api}/iv`, kind = "engine" } = {}) {
+  const identity = agentKey();
   return withBackoff(async () => {
-    const { iv } = await request(ivUrl);
-    const { publicKey } = await agentKey();
-    return request(url, { method: "POST", headers: await signedHeaders(cfg.signer.sign, publicKey, iv, data), body: { data } });
+    const challenge = await request(ivUrl);
+    const headers = await proofHeaders({ signer: cfg.signer, identity, url, data, challenge, kind });
+    return request(url, { method: "POST", headers, body: { data } });
   });
 }
 
@@ -119,7 +136,7 @@ async function hederaAccount() {
   const res = await fetch(`${cfg.mirror}/api/v1/accounts/${address}`, { headers: { Accept: "application/json" } });
   if (res.ok) return (await res.json()).account;
   if (res.status !== 404) throw new ApiError(res.status, `Mirror node lookup failed: ${res.statusText}`);
-  const { account_id } = await signedPost(cfg.identityUrl, { public_key: publicKey }, cfg.identityUrl);
+  const { account_id } = await signedPost(cfg.identityUrl, { public_key: publicKey }, { ivUrl: cfg.identityUrl, kind: "identity" });
   await untilMirrorKnows(account_id);
   return account_id;
 }
@@ -190,8 +207,8 @@ async function engine(path, { method = "GET", action, data, body } = {}) {
     try {
       if (data === undefined) return await withBackoff(() => request(`${cfg.api}${path}`, { method, headers: auth, body }));
       return await withBackoff(async () => {
-        const { iv } = await request(`${cfg.api}/iv`);
-        const headers = await signedHeaders(cfg.signer.sign, (await agentKey()).publicKey, iv, data);
+        const challenge = await request(`${cfg.api}/iv`);
+        const headers = await proofHeaders({ signer: cfg.signer, identity: agentKey(), url: `${cfg.api}${path}`, data, action, challenge });
         return request(`${cfg.api}${path}`, { method, headers: { ...auth, ...headers }, body: { action, data } });
       });
     } catch (error) {
@@ -419,8 +436,45 @@ const commands = {
       return { webhook_url: null };
     }
     if (!url) return { webhook_url: (await engine("/me/webhook"))?.data?.url ?? null };
-    const { data } = await engine("/me/webhook", { method: "PUT", body: { url } });
+    const { data } = await engine("/me/webhook", { method: "PUT", body: { url: webhookUrl(url) } });
     return { webhook_url: data.url, secret: data.secret };
+  },
+
+  // Shows who signs, or changes it. Changing it is the user's call and never the agent's. This command
+  // isn't one the skill pre-approves, so the agent's host asks the user before `use bankr` runs, and
+  // `set`, which names a program to run, takes the user themselves at a terminal.
+  async signer(action = "show", values, rest) {
+    const save = (settings, id, identity) => {
+      const { engines, keys } = cfg.config ?? {};
+      cfg.config = { ...settings, ...(engines && { engines }), keys: { ...keys, [id]: { public_key: identity.publicKey, address: identity.address } } };
+      writeSignerConfig(cfg.configDir, cfg.config);
+      cfg.signer = resolveSigner({ config: cfg.config, home: cfg.home });
+    };
+    if (action === "use") {
+      if (rest[0] !== "bankr") fail('signer use takes "bankr". Any other signer is a program the user enrols themselves, with signer set.');
+      const signer = bankrSigner(bankrApiKey() ?? fail(`No Bankr login found: BANKR_API_KEY isn't set and the Bankr CLI isn't logged in. ${SETUP}`));
+      save({ signer: "bankr" }, signer.id, await enrol(signer.sign));
+    } else if (action === "set") {
+      if (!process.stdin.isTTY || !process.stderr.isTTY) fail("signer set chooses the program that signs, so it runs only in a terminal with the user at it. Ask them to run it themselves.");
+      const [program = fail("signer set needs the program's absolute path: signer set -- /path/to/signer [args]"), ...args] = rest;
+      const env = Object.fromEntries((values.env ?? []).map((pair) => (pair.includes("=") ? [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)] : fail(`--env takes NAME=VALUE: ${pair}`))));
+      const terminal = createInterface({ input: process.stdin, output: process.stderr });
+      const { settings, identity } = await enrolCommand({ program, args, env, pin: values.pin, home: cfg.home, ask: (question) => terminal.question(question) }).finally(() => terminal.close());
+      save({ signer: "command", ...settings }, "command", identity);
+    } else if (action !== "show") {
+      fail("signer takes show, use bankr, or set -- /path/to/signer [args].");
+    }
+    const enrolled = cfg.signer?.identity ? { public_key: cfg.signer.identity.publicKey, address: cfg.signer.identity.address } : cfg.config?.keys?.[cfg.signer?.id];
+    return {
+      signer: cfg.signer?.kind ?? null,
+      command: cfg.config?.signer === "command" ? cfg.config.command : undefined,
+      pinned: cfg.config?.signer === "command" ? Boolean(cfg.config.sha256) : undefined,
+      enrolled: Boolean(enrolled),
+      public_key: enrolled?.public_key,
+      address: enrolled?.address,
+      engines: [TESTNET.engine, ...(cfg.config?.engines ?? [])],
+      file: join(cfg.configDir, SIGNER_FILE),
+    };
   },
 
   // Marks the outcomes `pending` has listed as reported, so it doesn't list them again.
@@ -445,14 +499,15 @@ try {
       seen: { type: "string", multiple: true },
       timeout: { type: "string" },
       off: { type: "boolean" },
-      "use-bankr": { type: "boolean" },
+      pin: { type: "boolean" },
+      env: { type: "string", multiple: true },
     },
   });
-  const [command, id] = positionals;
+  const [command, id, ...rest] = positionals;
   const run = commands[command] ?? fail(`Unknown command "${command ?? ""}". Use one of: ${Object.keys(commands).join(", ")}.`);
   if (["show", "submit", "start", "invite", "wait"].includes(command) && !id) fail(`${command} needs an id.`);
-  cfg = { ...configure(), useBankr: Boolean(values["use-bankr"]) };
-  console.log(JSON.stringify(await run(id, values), null, 2));
+  cfg = configure();
+  console.log(JSON.stringify(await run(id, values, rest), null, 2));
 } catch (error) {
   console.error(JSON.stringify({ error: error.message, status: error.status, details: error.details, retry_after: error.retryAfter }, null, 2));
   process.exit(1);

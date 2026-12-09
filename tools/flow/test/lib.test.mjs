@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createHash } from "node:crypto";
 import { hashMessage, recoverMessageAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { ENGINES, allowedUrl, checkIv, chooseEngine, identityFor, dataHash, describe as describeStep, lineOf, outcomeOf, parsePrivateKey, prepare, signedText, validate, waitFor, waitingOf, webhookUrl, workflowOf } from "../src/lib.mjs";
+import { allowedUrl, checkIv, chooseEngine, identityFor, dataHash, describe as describeStep, lineOf, outcomeOf, parsePrivateKey, prepare, signedText, validate, waitFor, waitingOf, webhookUrl, workflowOf } from "../src/lib.mjs";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,12 +20,16 @@ test("parsePrivateKey takes raw hex, 0x hex and Hedera's DER export", () => {
   assert.throws(() => parsePrivateKey("abc"), /64 hex characters/);
 });
 
-test("chooseEngine takes production when it answers and staging when it doesn't", async () => {
+test("chooseEngine takes production only when its engine and its ensure-account service both answer", async () => {
+  const [engine, sign] = ["https://engine.interkind.ai/up", "https://sign.interkind.ai/api/ensure-account"];
   const asked = [];
-  const ask = (answer) => async (origin) => (asked.push(origin), answer);
-  assert.deepEqual(await chooseEngine(ask(true)), { origin: "https://engine.interkind.ai", fallback: false });
-  assert.deepEqual(await chooseEngine(ask(false)), { origin: "https://test-engine.interkind.ai", fallback: true });
-  assert.deepEqual(asked, [ENGINES.production, ENGINES.production]);
+  const up = (...urls) => async (url) => (asked.push(url), urls.includes(url));
+  assert.deepEqual(await chooseEngine(up(engine, sign)), { origin: "https://engine.interkind.ai", fallback: false, silent: [] });
+  assert.deepEqual(asked, [engine, sign]);
+  const staging = { origin: "https://test-engine.interkind.ai", fallback: true };
+  assert.deepEqual(await chooseEngine(up(engine)), { ...staging, silent: ["sign.interkind.ai"] });
+  assert.deepEqual(await chooseEngine(up(sign)), { ...staging, silent: ["engine.interkind.ai"] });
+  assert.deepEqual(await chooseEngine(up()), { ...staging, silent: ["engine.interkind.ai", "sign.interkind.ai"] });
 });
 
 test("identityFor gives each engine its own ensure-account service, and staging's to any other engine", () => {

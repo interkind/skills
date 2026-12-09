@@ -12519,9 +12519,14 @@ var import_ajv_formats = __toESM(require_dist(), 1);
 var import_canonicalize = __toESM(require_canonicalize(), 1);
 import { createHash } from "node:crypto";
 var ENGINES = { production: "https://engine.interkind.ai", staging: "https://test-engine.interkind.ai" };
-var chooseEngine = async (online2) => await online2(ENGINES.production) ? { origin: ENGINES.production, fallback: false } : { origin: ENGINES.staging, fallback: true };
 var IDENTITIES = { production: "https://sign.interkind.ai/api/ensure-account", staging: "https://sandbox-sign.interkind.ai/api/ensure-account" };
 var identityFor = (engine2) => engine2 === ENGINES.production ? IDENTITIES.production : IDENTITIES.staging;
+var PRODUCTION_NEEDS = [`${ENGINES.production}/up`, IDENTITIES.production];
+var chooseEngine = async (online2) => {
+  const answers = await Promise.all(PRODUCTION_NEEDS.map((url) => online2(url)));
+  const silent = PRODUCTION_NEEDS.filter((_, at) => !answers[at]).map((url) => new URL(url).host);
+  return { origin: silent.length ? ENGINES.staging : ENGINES.production, fallback: silent.length > 0, silent };
+};
 var TESTNET = {
   network: "testnet",
   mirror: "https://testnet.mirrornode.hedera.com"
@@ -14062,16 +14067,16 @@ function configure() {
     stateDir: env("INTERKIND_AGENT_STATE_DIR", configDir)
   };
 }
-var online = (origin) => fetch(`${origin}/up`, { signal: AbortSignal.timeout(PROBE_SECONDS * 1e3) }).then(
-  (res) => res.status < 500,
+var online = (url) => fetch(url, { method: "HEAD", signal: AbortSignal.timeout(PROBE_SECONDS * 1e3) }).then(
+  (res) => res.status < 500 && res.status !== 404,
   () => false
 );
 async function settleEngine() {
   if (cfg.engineNamed) return;
-  const { origin, fallback } = await chooseEngine(online);
+  const { origin, fallback, silent } = await chooseEngine(online);
   cfg.api = `${origin}/api/v1`;
   cfg.identityUrl = cfg.identityNamed ?? identityFor(origin);
-  if (fallback) cfg.note = `${new URL(ENGINES.production).host} isn't answering, so this ran on interkind's staging engine, ${new URL(origin).host}. Accounts and Runs there are separate from production's.`;
+  if (fallback) cfg.note = `${silent.join(" and ")} didn't answer, so this ran on interkind's staging engine, ${new URL(origin).host}. Accounts and Runs there are separate from production's.`;
 }
 var SETUP = "REFERENCE.md's Setup section says what to do.";
 function agentKey() {

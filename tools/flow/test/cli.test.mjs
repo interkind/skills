@@ -122,38 +122,50 @@ test("sign-in signs the engine's iv and the data's hash", async (t) => {
   assert.equal(await recoverMessageAddress({ message: signedText(IV, data), signature: signatureOf(login) }), identity.address);
 });
 
-test("the script works on production, and on staging while production is offline, and says so", async (t) => {
+test("the script works on production when its engine and ensure-account service both answer, and on staging otherwise, and says so", async (t) => {
   const identity = keySigner(KEY).identity;
   const paths = (engine) => engine.requests.map((request) => request.path);
+  const sign = new URL(IDENTITIES.production).origin;
+  // `standIns` maps an engine's origin to its stand-in, or the sign service's origin to a URL.
   const whoami = async (standIns) => {
     const home = mkdtempSync(join(tmpdir(), "home-"));
-    for (const [origin, engine] of Object.entries(standIns)) engine.seed(home, identity.publicKey, { as: origin });
-    const engines = Object.fromEntries(Object.entries(standIns).map(([origin, engine]) => [origin, engine.url]));
-    return run(["whoami"], { home, INTERKIND_AGENT_PRIVATE_KEY: KEY, INTERKIND_AGENT_STATE_DIR: join(home, "state"), TEST_ENGINES: JSON.stringify(engines) });
+    for (const [origin, engine] of Object.entries(standIns)) if (engine.seed) engine.seed(home, identity.publicKey, { as: origin });
+    const urls = Object.fromEntries(Object.entries(standIns).map(([origin, engine]) => [origin, engine.url]));
+    return run(["whoami"], { home, INTERKIND_AGENT_PRIVATE_KEY: KEY, INTERKIND_AGENT_STATE_DIR: join(home, "state"), TEST_ENGINES: JSON.stringify(urls) });
   };
+  const signService = await fakeService(t, () => [200, {}]);
 
   const [production, staging] = [await fakeEngine(t), await fakeEngine(t)];
-  const both = await whoami({ [ENGINES.production]: production, [ENGINES.staging]: staging });
+  const both = await whoami({ [ENGINES.production]: production, [sign]: signService, [ENGINES.staging]: staging });
   assert.equal(both.status, 0, both.stderr);
   assert.equal(both.json.engine, "https://engine.interkind.ai/api/v1");
   assert.deepEqual(paths(production), ["/up", "/api/v1/iv", "/api/v1/users/login", "/api/v1/users/me"]);
+  assert.deepEqual(signService.requests, [{ method: "HEAD", path: "/api/ensure-account", body: undefined }]);
   assert.deepEqual(paths(staging), []);
   assert.equal(both.stderr, "");
+
+  // Production's engine alone isn't enough: without its ensure-account service a new agent gets no account.
+  const [lonely, backup] = [await fakeEngine(t), await fakeEngine(t)];
+  const noSign = await whoami({ [ENGINES.production]: lonely, [ENGINES.staging]: backup });
+  assert.equal(noSign.status, 0, noSign.stderr);
+  assert.equal(noSign.json.engine, "https://test-engine.interkind.ai/api/v1");
+  assert.deepEqual(paths(lonely), ["/up"]);
+  assert.match(noSign.stderr, /^note: sign\.interkind\.ai didn't answer, so this ran on interkind's staging engine, test-engine\.interkind\.ai\./);
 
   const alone = await fakeEngine(t);
   const offline = await whoami({ [ENGINES.staging]: alone });
   assert.equal(offline.status, 0, offline.stderr);
   assert.equal(offline.json.engine, "https://test-engine.interkind.ai/api/v1");
   assert.deepEqual(paths(alone), ["/api/v1/iv", "/api/v1/users/login", "/api/v1/users/me"]);
-  assert.match(offline.stderr, /^note: engine\.interkind\.ai isn't answering, so this ran on interkind's staging engine, test-engine\.interkind\.ai\./);
+  assert.match(offline.stderr, /^note: engine\.interkind\.ai and sign\.interkind\.ai didn't answer, so this ran on interkind's staging engine/);
 
   // An engine that answers with a server error is offline too, and a failure on staging carries the note.
   const [broken, strict] = [await fakeEngine(t, { down: true }), await fakeEngine(t, { iv: "not an iv" })];
-  const failed = await whoami({ [ENGINES.production]: broken, [ENGINES.staging]: strict });
+  const failed = await whoami({ [ENGINES.production]: broken, [sign]: signService, [ENGINES.staging]: strict });
   assert.equal(failed.status, 1);
   assert.deepEqual(paths(broken), ["/up"]);
   assert.match(failed.json.error, /sent an iv that doesn't look like one/);
-  assert.match(failed.json.note, /isn't answering, so this ran on interkind's staging engine/);
+  assert.match(failed.json.note, /^engine\.interkind\.ai didn't answer, so this ran on interkind's staging engine/);
 });
 
 // A stand-in for any other service: `answer` gives each request its status and body.
@@ -200,7 +212,8 @@ test("a new agent's Hedera account comes from the ensure-account service of the 
   const onStaging = await whoami({ [ENGINES.staging]: staging.url });
   assert.equal(onStaging.status, 0, onStaging.stderr.split("\n")[0]);
   assert.deepEqual(posted(onStaging.sandbox), ["/api/ensure-account"]);
-  assert.deepEqual(onStaging.production.requests, []);
+  // Production's service was only asked whether it's there.
+  assert.deepEqual(onStaging.production.requests.map((request) => request.method), ["HEAD"]);
   assert.deepEqual(signedIn(staging), { account_id: "0.0.88" });
 });
 

@@ -8,15 +8,22 @@ import { createHash } from "node:crypto";
 // two hold separate accounts and Runs. A maintainer points the client at one engine, or another one, with
 // INTERKIND_ENGINE_URL; agents never set it.
 export const ENGINES = { production: "https://engine.interkind.ai", staging: "https://test-engine.interkind.ai" };
-// Which engine a command works on: production when it answers, staging when it doesn't. `online` asks one
-// engine whether it's there.
-export const chooseEngine = async (online) => ((await online(ENGINES.production)) ? { origin: ENGINES.production, fallback: false } : { origin: ENGINES.staging, fallback: true });
 // Each engine has its own ensure-account service, which issues the Hedera account an agent registers
 // with. A maintainer names another with INTERKIND_IDENTITY_URL.
 export const IDENTITIES = { production: "https://sign.interkind.ai/api/ensure-account", staging: "https://sandbox-sign.interkind.ai/api/ensure-account" };
 // The ensure-account service that goes with an engine: production's for production, and staging's for
 // staging and for any other engine, such as one a maintainer runs locally.
 export const identityFor = (engine) => (engine === ENGINES.production ? IDENTITIES.production : IDENTITIES.staging);
+// What has to answer before a command works on production: the engine, and its ensure-account service,
+// without which a new agent can't get an account there.
+export const PRODUCTION_NEEDS = [`${ENGINES.production}/up`, IDENTITIES.production];
+// Which engine a command works on: production when everything it needs answers, staging otherwise.
+// `online` asks one address whether it's there. `silent` names the hosts that weren't.
+export const chooseEngine = async (online) => {
+  const answers = await Promise.all(PRODUCTION_NEEDS.map((url) => online(url)));
+  const silent = PRODUCTION_NEEDS.filter((_, at) => !answers[at]).map((url) => new URL(url).host);
+  return { origin: silent.length ? ENGINES.staging : ENGINES.production, fallback: silent.length > 0, silent };
+};
 // Hedera's testnet, where the script looks accounts up whichever engine it's on.
 export const TESTNET = {
   network: "testnet",

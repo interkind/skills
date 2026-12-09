@@ -70,22 +70,24 @@ function configure() {
   };
 }
 
-// Whether an engine is there at all. Any answer under 500 says yes: this asks if it's up, not what it holds.
-const online = (origin) =>
-  fetch(`${origin}/up`, { signal: AbortSignal.timeout(PROBE_SECONDS * 1000) }).then(
-    (res) => res.status < 500,
+// Whether an address is there at all: any answer but a server error or a 404. This asks if the service is
+// up and has the route, not what it holds, so it's a HEAD, which asks the ensure-account service for no iv.
+const online = (url) =>
+  fetch(url, { method: "HEAD", signal: AbortSignal.timeout(PROBE_SECONDS * 1000) }).then(
+    (res) => res.status < 500 && res.status !== 404,
     () => false,
   );
 
 // Settles which engine this command works on, before anything else is sent, so one command never
-// straddles two. Production comes first. While it's offline the script works on staging and says so,
-// because an account or Run on one engine isn't on the other.
+// straddles two. Production comes first, and takes both its engine and its ensure-account service: with
+// either one offline the script works on staging and says so, because an account or Run on one engine
+// isn't on the other.
 async function settleEngine() {
   if (cfg.engineNamed) return;
-  const { origin, fallback } = await chooseEngine(online);
+  const { origin, fallback, silent } = await chooseEngine(online);
   cfg.api = `${origin}/api/v1`;
   cfg.identityUrl = cfg.identityNamed ?? identityFor(origin);
-  if (fallback) cfg.note = `${new URL(ENGINES.production).host} isn't answering, so this ran on interkind's staging engine, ${new URL(origin).host}. Accounts and Runs there are separate from production's.`;
+  if (fallback) cfg.note = `${silent.join(" and ")} didn't answer, so this ran on interkind's staging engine, ${new URL(origin).host}. Accounts and Runs there are separate from production's.`;
 }
 
 const SETUP = "REFERENCE.md's Setup section says what to do.";

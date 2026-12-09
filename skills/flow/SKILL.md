@@ -50,7 +50,7 @@ Give the user this link, with the Run's id in place of `<run id>`, in your first
 
 ## Two engines
 
-interkind runs a production engine and a staging engine, each with its own accounts and Runs. The script works on production, and on staging while production isn't answering. On staging it adds a `note:` line that says so, and `whoami` shows the `engine` either way.
+interkind runs a production engine and a staging engine, each with its own accounts and Runs. The script works on production, and on staging while production's engine or account service isn't answering. On staging it adds a `note:` line that says so, and `whoami` shows the `engine` either way.
 
 A Run stays on the engine it started on. When the note appears and an account or Run you had is missing, it's on production: tell the user production isn't answering, and try again later. Otherwise carry on.
 

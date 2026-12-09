@@ -17,7 +17,7 @@ interkind has two engines, with separate accounts and Runs. Each has its own ens
 | Production | `https://engine.interkind.ai` | `https://sign.interkind.ai/api/ensure-account` |
 | Staging | `https://test-engine.interkind.ai` | `https://sandbox-sign.interkind.ai/api/ensure-account` |
 
-**Which engine a command uses.** Before anything else, every command but `signer` asks production's `GET /up` and waits up to 4 seconds. An answer under 500 means production. No answer, or a 5xx, means the whole command runs on staging, and the script prints `note: …` on stderr, or as the `note` field of an error. One command never uses both. The session and verdict files are kept per engine, so each has its own sign-in.
+**Which engine a command uses.** Before anything else, every command but `signer` sends a `HEAD` to production's engine (`/up`) and to its ensure-account service, and waits up to 4 seconds for each. Production is used only when both answer, since a new agent can't get an account without the second. No answer, a 5xx or a 404 from either means the whole command runs on staging, and the script prints `note: …` on stderr, or as the `note` field of an error. One command never uses both. The session and verdict files are kept per engine, so each has its own sign-in.
 
 To hold the script to one engine, or point it at another such as one running locally, set these. They're for maintainers, so the skill doesn't mention them:
 

@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { recoverMessageAddress } from "viem";
 import { OUTFILE } from "../build.mjs";
-import { dataHash, signedText } from "../src/lib.mjs";
+import { ENGINES, SERVICES, dataHash, signedText } from "../src/lib.mjs";
 import { keySigner } from "../src/signer.mjs";
 
 const KEY = "0x4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318";
@@ -33,7 +33,7 @@ const signerFile = (home, config) => {
 };
 
 // A stand-in engine on this machine: it issues ivs, takes a sign-in and answers /users/me.
-async function fakeEngine(t, { iv = IV, answers: more } = {}) {
+async function fakeEngine(t, { iv = IV, answers: more, down = false } = {}) {
   const requests = [];
   const server = createServer(async (req, res) => {
     let body = "";
@@ -46,17 +46,19 @@ async function fakeEngine(t, { iv = IV, answers: more } = {}) {
       ...more,
     };
     res.setHeader("Content-Type", "application/json");
+    if (down) res.statusCode = 503;
     res.end(JSON.stringify(answers[`${req.method} ${req.url}`] ?? {}));
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => server.close());
   const url = `http://127.0.0.1:${server.address().port}`;
   // A session that knows its Hedera account skips the mirror node, which the tests can't stand in for.
-  const seed = (home, publicKey) => {
+  // `as` is the engine this one stands in for. Without it, the environment names this engine itself.
+  const seed = (home, publicKey, { as } = {}) => {
     const state = join(home, "state");
     mkdirSync(state, { recursive: true, mode: 0o700 });
-    writeFileSync(join(state, `${createHash("sha256").update(`${url}/api/v1\n${publicKey}`).digest("hex").slice(0, 32)}.session.json`), JSON.stringify({ account_id: "0.0.5" }));
-    return { INTERKIND_ENGINE_URL: url, INTERKIND_AGENT_STATE_DIR: state };
+    writeFileSync(join(state, `${createHash("sha256").update(`${as ?? url}/api/v1\n${publicKey}`).digest("hex").slice(0, 32)}.session.json`), JSON.stringify({ account_id: "0.0.5" }));
+    return { INTERKIND_AGENT_STATE_DIR: state, ...(!as && { INTERKIND_ENGINE_URL: url }) };
   };
   return { url, requests, seed };
 }
@@ -99,7 +101,10 @@ test("signer use bankr enrols the Bankr login's key in the user's signer file, a
   const stranger = await run(["whoami"], { home, BANKR_API_KEY: "bk_other", TEST_BANKR_KEY: OTHER_KEY });
   assert.match(stranger.json.error, /signer use bankr/);
   const sent = engine.requests.length;
-  const swapped = await run(["whoami"], { home, ...bankr, TEST_BANKR_KEY: OTHER_KEY, ...engine.seed(home, identity.publicKey), INTERKIND_AGENT_STATE_DIR: join(home, "fresh") });
+  // With no session yet, the script first asks the mirror node for the key's account.
+  const mirror = await fakeService(t, () => [200, { account: "0.0.5" }]);
+  const fresh = { INTERKIND_AGENT_STATE_DIR: join(home, "fresh"), TEST_ENGINES: JSON.stringify({ [new URL(SERVICES.staging.mirror).origin]: mirror.url }) };
+  const swapped = await run(["whoami"], { home, ...bankr, TEST_BANKR_KEY: OTHER_KEY, ...engine.seed(home, identity.publicKey), ...fresh });
   assert.match(swapped.json.error, /another key than the one enrolled/);
   assert.deepEqual(engine.requests.slice(sent).map((request) => `${request.method} ${request.path}`), ["GET /api/v1/iv"]);
 });
@@ -115,6 +120,124 @@ test("sign-in signs the engine's iv and the data's hash", async (t) => {
   const login = engine.requests.find((request) => request.path === "/api/v1/users/login");
   assert.deepEqual(login.body, { data });
   assert.equal(await recoverMessageAddress({ message: signedText(IV, data), signature: signatureOf(login) }), identity.address);
+});
+
+test("the script works on production when its engine and ensure-account service both answer, and on staging otherwise, and says so", async (t) => {
+  const identity = keySigner(KEY).identity;
+  const paths = (engine) => engine.requests.map((request) => request.path);
+  const sign = new URL(SERVICES.production.identity).origin;
+  // `standIns` maps an engine's origin to its stand-in, or the sign service's origin to a URL.
+  const whoami = async (standIns) => {
+    const home = mkdtempSync(join(tmpdir(), "home-"));
+    for (const [origin, engine] of Object.entries(standIns)) if (engine.seed) engine.seed(home, identity.publicKey, { as: origin });
+    const urls = Object.fromEntries(Object.entries(standIns).map(([origin, engine]) => [origin, engine.url]));
+    return run(["whoami"], { home, INTERKIND_AGENT_PRIVATE_KEY: KEY, INTERKIND_AGENT_STATE_DIR: join(home, "state"), TEST_ENGINES: JSON.stringify(urls) });
+  };
+  const signService = await fakeService(t, () => [200, {}]);
+
+  const [production, staging] = [await fakeEngine(t), await fakeEngine(t)];
+  const both = await whoami({ [ENGINES.production]: production, [sign]: signService, [ENGINES.staging]: staging });
+  assert.equal(both.status, 0, both.stderr);
+  assert.deepEqual([both.json.engine, both.json.network], ["https://engine.interkind.ai/api/v1", "mainnet"]);
+  assert.deepEqual(paths(production), ["/up", "/api/v1/iv", "/api/v1/users/login", "/api/v1/users/me"]);
+  assert.deepEqual(signService.requests, [{ method: "HEAD", path: "/api/ensure-account", body: undefined }]);
+  assert.deepEqual(paths(staging), []);
+  assert.equal(both.stderr, "");
+
+  // Production's engine alone isn't enough: without its ensure-account service a new agent gets no account.
+  const [lonely, backup] = [await fakeEngine(t), await fakeEngine(t)];
+  const noSign = await whoami({ [ENGINES.production]: lonely, [ENGINES.staging]: backup });
+  assert.equal(noSign.status, 0, noSign.stderr);
+  assert.deepEqual([noSign.json.engine, noSign.json.network], ["https://test-engine.interkind.ai/api/v1", "testnet"]);
+  assert.deepEqual(paths(lonely), ["/up"]);
+  assert.match(noSign.stderr, /^note: sign\.interkind\.ai didn't answer, so this ran on interkind's staging engine, test-engine\.interkind\.ai\./);
+
+  const alone = await fakeEngine(t);
+  const offline = await whoami({ [ENGINES.staging]: alone });
+  assert.equal(offline.status, 0, offline.stderr);
+  assert.equal(offline.json.engine, "https://test-engine.interkind.ai/api/v1");
+  assert.deepEqual(paths(alone), ["/api/v1/iv", "/api/v1/users/login", "/api/v1/users/me"]);
+  assert.match(offline.stderr, /^note: engine\.interkind\.ai and sign\.interkind\.ai didn't answer, so this ran on interkind's staging engine/);
+
+  // An engine that answers with a server error is offline too, and a failure on staging carries the note.
+  const [broken, strict] = [await fakeEngine(t, { down: true }), await fakeEngine(t, { iv: "not an iv" })];
+  const failed = await whoami({ [ENGINES.production]: broken, [sign]: signService, [ENGINES.staging]: strict });
+  assert.equal(failed.status, 1);
+  assert.deepEqual(paths(broken), ["/up"]);
+  assert.match(failed.json.error, /sent an iv that doesn't look like one/);
+  assert.match(failed.json.note, /^engine\.interkind\.ai didn't answer, so this ran on interkind's staging engine/);
+});
+
+// A stand-in for any other service: `answer` gives each request its status and body.
+async function fakeService(t, answer) {
+  const requests = [];
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    requests.push({ method: req.method, path: req.url, body: body ? JSON.parse(body) : undefined });
+    const [status, json] = answer(req.method, req.url);
+    res.statusCode = status;
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify(json));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  return { url: `http://127.0.0.1:${server.address().port}`, requests };
+}
+
+test("a new agent's Hedera account comes from the ensure-account service and network of the engine it's on", async (t) => {
+  const origin = (url) => new URL(url).origin;
+  // Hands out `account`, as the ensure-account service does: an iv at the URL it's posted to, then the account.
+  const sign = (account) => fakeService(t, (method) => [200, method === "GET" ? { iv: `${"a".repeat(32)}.1796835800000.${"b".repeat(64)}` } : { account_id: account }]);
+  // A mirror node knows an account by its id, and has never seen this key's address.
+  const mirrorNode = () => fakeService(t, (method, path) => (/\/accounts\/0\.0\.\d+$/.test(path) ? [200, {}] : [404, {}]));
+  const whoami = async (engines) => {
+    const [production, sandbox, mainnet, testnet] = [await sign("0.0.77"), await sign("0.0.88"), await mirrorNode(), await mirrorNode()];
+    const home = mkdtempSync(join(tmpdir(), "home-"));
+    const standIns = {
+      ...engines,
+      [origin(SERVICES.production.identity)]: production.url,
+      [origin(SERVICES.staging.identity)]: sandbox.url,
+      [origin(SERVICES.production.mirror)]: mainnet.url,
+      [origin(SERVICES.staging.mirror)]: testnet.url,
+    };
+    const result = await run(["whoami"], { home, INTERKIND_AGENT_PRIVATE_KEY: KEY, TEST_ENGINES: JSON.stringify(standIns) });
+    return { ...result, production, sandbox, mainnet, testnet };
+  };
+  const posted = (service) => service.requests.filter((request) => request.method === "POST").map((request) => request.path);
+  const signedIn = (engine) => engine.requests.find((request) => request.path === "/api/v1/users/login").body.data;
+  const address = keySigner(KEY).identity.address;
+
+  const live = await fakeEngine(t);
+  const onProduction = await whoami({ [ENGINES.production]: live.url });
+  assert.equal(onProduction.status, 0, onProduction.stderr);
+  assert.equal(onProduction.json.network, "mainnet");
+  assert.deepEqual(posted(onProduction.production), ["/api/ensure-account"]);
+  assert.deepEqual(onProduction.sandbox.requests, []);
+  assert.deepEqual(onProduction.mainnet.requests.map((request) => request.path), [`/api/v1/accounts/${address}`, "/api/v1/accounts/0.0.77"]);
+  assert.deepEqual(onProduction.testnet.requests, []);
+  assert.deepEqual(signedIn(live), { account_id: "0.0.77" });
+
+  const staging = await fakeEngine(t);
+  const onStaging = await whoami({ [ENGINES.staging]: staging.url });
+  assert.equal(onStaging.status, 0, onStaging.stderr.split("\n")[0]);
+  assert.equal(onStaging.json.network, "testnet");
+  assert.deepEqual(posted(onStaging.sandbox), ["/api/ensure-account"]);
+  // Production's service was only asked whether it's there.
+  assert.deepEqual(onStaging.production.requests.map((request) => request.method), ["HEAD"]);
+  assert.deepEqual(onStaging.testnet.requests.map((request) => request.path), [`/api/v1/accounts/${address}`, "/api/v1/accounts/0.0.88"]);
+  assert.deepEqual(onStaging.mainnet.requests, []);
+  assert.deepEqual(signedIn(staging), { account_id: "0.0.88" });
+});
+
+test("an engine named in the environment is used as given, with no look at production", async (t) => {
+  const engine = await fakeEngine(t);
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  const { status, json, stderr } = await run(["whoami"], { home, INTERKIND_AGENT_PRIVATE_KEY: KEY, ...engine.seed(home, keySigner(KEY).identity.publicKey) });
+  assert.equal(status, 0, stderr);
+  assert.equal(json.engine, `${engine.url}/api/v1`);
+  assert.equal(engine.requests.some((request) => request.path === "/up"), false);
+  assert.equal(stderr, "");
 });
 
 test("an iv that isn't shaped like one is never signed", async (t) => {
@@ -136,7 +259,7 @@ test("the environment can't point the script at an engine the user hasn't listed
   signerFile(home, { signer: "bankr", engines: ["https://staging.example"] });
   const listed = await run(["signer", "show"], { home, INTERKIND_ENGINE_URL: "https://staging.example" });
   assert.equal(listed.status, 0, listed.stderr);
-  assert.deepEqual(listed.json.engines, ["https://test-os.dovu.earth", "https://staging.example"]);
+  assert.deepEqual(listed.json.engines, ["https://engine.interkind.ai", "https://test-engine.interkind.ai", "https://staging.example"]);
 });
 
 test("a program the user enrolled signs, and nothing in the environment swaps it out", { skip: !process.getuid }, async (t) => {

@@ -4,13 +4,30 @@ import addFormats from "ajv-formats";
 import canonicalize from "canonicalize";
 import { createHash } from "node:crypto";
 
-// interkind's public testnet. A maintainer points the client at another engine with INTERKIND_ENGINE_URL
-// and INTERKIND_IDENTITY_URL; agents never set them.
-export const TESTNET = {
-  network: "testnet",
-  engine: "https://test-os.dovu.earth",
-  identity: "https://sandbox-sign.interkind.ai/api/ensure-account",
-  mirror: "https://testnet.mirrornode.hedera.com",
+// interkind's engines. The script works on production, and on staging while production is offline. The
+// two hold separate accounts and Runs. A maintainer points the client at one engine, or another one, with
+// INTERKIND_ENGINE_URL; agents never set it.
+export const ENGINES = { production: "https://engine.interkind.ai", staging: "https://test-engine.interkind.ai" };
+// What goes with each engine: the ensure-account service that issues an agent's Hedera account, the
+// Hedera network that account is on, and that network's mirror node, where the script looks accounts up.
+// Production is on mainnet and staging on testnet. A maintainer names another ensure-account service with
+// INTERKIND_IDENTITY_URL.
+export const SERVICES = {
+  production: { identity: "https://sign.interkind.ai/api/ensure-account", network: "mainnet", mirror: "https://mainnet.mirrornode.hedera.com" },
+  staging: { identity: "https://sandbox-sign.interkind.ai/api/ensure-account", network: "testnet", mirror: "https://testnet.mirrornode.hedera.com" },
+};
+// The services that go with an engine: production's for production, and staging's for staging and for
+// any other engine, such as one a maintainer runs locally.
+export const servicesFor = (engine) => (engine === ENGINES.production ? SERVICES.production : SERVICES.staging);
+// What has to answer before a command works on production: the engine, and its ensure-account service,
+// without which a new agent can't get an account there.
+export const PRODUCTION_NEEDS = [`${ENGINES.production}/up`, SERVICES.production.identity];
+// Which engine a command works on: production when everything it needs answers, staging otherwise.
+// `online` asks one address whether it's there. `silent` names the hosts that weren't.
+export const chooseEngine = async (online) => {
+  const answers = await Promise.all(PRODUCTION_NEEDS.map((url) => online(url)));
+  const silent = PRODUCTION_NEEDS.filter((_, at) => !answers[at]).map((url) => new URL(url).host);
+  return { origin: silent.length ? ENGINES.staging : ENGINES.production, fallback: silent.length > 0, silent };
 };
 // What a pending block asks of you, by the status the pending list returns it in.
 export const KINDS = { 1: "data", 19: "branch", 14: "decision" };
@@ -55,7 +72,7 @@ export function webhookUrl(raw) {
 export function parsePrivateKey(raw) {
   let hex = raw.replace(/^0x/i, "").toLowerCase();
   if (hex.startsWith(DER_PREFIX)) hex = hex.slice(DER_PREFIX.length);
-  if (!/^[0-9a-f]{64}$/.test(hex)) fail("INTERKIND_AGENT_PRIVATE_KEY must be a secp256k1 private key: 64 hex characters, or Hedera's DER-encoded ECDSA key.");
+  if (!/^[0-9a-f]{64}$/.test(hex)) fail("INTERKIND_AGENT_PRIVATE_KEY must be a secp256k1 private key: 64 hex characters, or a DER-encoded ECDSA key.");
   return `0x${hex}`;
 }
 
@@ -71,7 +88,7 @@ export const signedText = (iv, data) => iv + dataHash(data);
 const IV_SHAPE = { engine: /^[0-9a-f]{32,128}$/, identity: /^[0-9a-f]{32}\.[0-9]{10,16}\.[0-9a-f]{64}$/ };
 export const checkIv = (iv, kind) => (typeof iv === "string" && IV_SHAPE[kind].test(iv) ? iv : fail(`The ${kind === "engine" ? "engine" : "ensure-account service"} sent an iv that doesn't look like one, so nothing was signed.`));
 
-// The engines the script may talk to and sign for: interkind's testnet, this machine (a local engine),
+// The engines the script may talk to and sign for: interkind's own two, this machine (a local engine),
 // and any the user listed in their signer file. The environment can pick among them and no further, so
 // a project's settings can't point the signer at a server of their own.
 export function allowedUrl(raw, allowed, name) {

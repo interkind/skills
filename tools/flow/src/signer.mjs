@@ -115,7 +115,7 @@ export function checkProgram(program, sha256) {
   if (sha256 && sha256File(program) !== sha256) fail(`The signer's program has changed since it was enrolled: ${program}. The user enrols it again with signer set.`);
 }
 
-// The user's choice of signer, the keys enrolled for it and any engines beyond the testnet it may sign
+// The user's choice of signer, the keys enrolled for it and any engines beyond interkind's own it may sign
 // for. Null when there's no file. A file that fails a check stops the command: it never falls through
 // to another signer.
 export function readSignerConfig(dir) {

@@ -113,7 +113,8 @@ When you're asked to see something on interkind to its end, such as a game, keep
 | `Public key not found or has been revoked` | Someone revoked your user's latest key. | Report it: whoever set you up has to fix it in interkind. |
 | `challenge not found` or `challenge expired` | The single-use code the signature covers was spent or too old. | Submit again. The script fetches a new one. |
 | `429 Too Many Attempts.` | Throttled. The script has already waited and retried four times. | Note the step as blocked and try later. |
-| `Can't reach …` | The engine or the mirror node didn't answer. | Report it, and try again when the user asks. |
+| `Can't reach …` | The engine or a service it relies on didn't answer. | Report it, and try again when the user asks. |
+| `note: … didn't answer, so this ran on interkind's staging engine …` | Part of production is offline, and the command ran on staging. | Follow [Two engines](SKILL.md#two-engines). |
 | `Bankr didn't sign: …` | Bankr refused, or was throttled after four tries. | Report Bankr's reason. When it's about permissions, tell the user what the key needs, as [Setup](#setup) says. |
 | `The signer didn't sign (…)`, `The signer failed …`, `… didn't answer in … s` | The user's signer refused, broke or hung. | Report the reason. The signer is the user's to fix. |
 | `… a signature from another key than the one enrolled` | The signer now signs with a different key, such as another Bankr login. Nothing was sent. | Tell the user, and follow [Setup](#setup) again on their yes. |

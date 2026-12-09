@@ -12518,11 +12518,17 @@ var import__ = __toESM(require__(), 1);
 var import_ajv_formats = __toESM(require_dist(), 1);
 var import_canonicalize = __toESM(require_canonicalize(), 1);
 import { createHash } from "node:crypto";
-var TESTNET = {
-  network: "testnet",
-  engine: "https://test-os.dovu.earth",
-  identity: "https://sandbox-sign.interkind.ai/api/ensure-account",
-  mirror: "https://testnet.mirrornode.hedera.com"
+var ENGINES = { production: "https://engine.interkind.ai", staging: "https://test-engine.interkind.ai" };
+var SERVICES = {
+  production: { identity: "https://sign.interkind.ai/api/ensure-account", network: "mainnet", mirror: "https://mainnet.mirrornode.hedera.com" },
+  staging: { identity: "https://sandbox-sign.interkind.ai/api/ensure-account", network: "testnet", mirror: "https://testnet.mirrornode.hedera.com" }
+};
+var servicesFor = (engine2) => engine2 === ENGINES.production ? SERVICES.production : SERVICES.staging;
+var PRODUCTION_NEEDS = [`${ENGINES.production}/up`, SERVICES.production.identity];
+var chooseEngine = async (online2) => {
+  const answers = await Promise.all(PRODUCTION_NEEDS.map((url) => online2(url)));
+  const silent = PRODUCTION_NEEDS.filter((_, at) => !answers[at]).map((url) => new URL(url).host);
+  return { origin: silent.length ? ENGINES.staging : ENGINES.production, fallback: silent.length > 0, silent };
 };
 var KINDS = { 1: "data", 19: "branch", 14: "decision" };
 var DECISIONS = ["approved", "modify", "rejected"];
@@ -12554,7 +12560,7 @@ function webhookUrl(raw) {
 function parsePrivateKey(raw) {
   let hex = raw.replace(/^0x/i, "").toLowerCase();
   if (hex.startsWith(DER_PREFIX)) hex = hex.slice(DER_PREFIX.length);
-  if (!/^[0-9a-f]{64}$/.test(hex)) fail("INTERKIND_AGENT_PRIVATE_KEY must be a secp256k1 private key: 64 hex characters, or Hedera's DER-encoded ECDSA key.");
+  if (!/^[0-9a-f]{64}$/.test(hex)) fail("INTERKIND_AGENT_PRIVATE_KEY must be a secp256k1 private key: 64 hex characters, or a DER-encoded ECDSA key.");
   return `0x${hex}`;
 }
 var dataHash = (data) => createHash("sha256").update((0, import_canonicalize.default)(data)).digest("hex");
@@ -14025,6 +14031,7 @@ function resolveSigner({ env = process.env, config = null, home = homedir() } = 
 // src/interkind.mjs
 var MAX_TRIES = 4;
 var RETRYABLE = [429, 503];
+var PROBE_SECONDS = 4;
 var cfg;
 var atTerminal = () => Boolean(process.stdin.isTTY && process.stderr.isTTY);
 function userHome() {
@@ -14034,23 +14041,43 @@ function userHome() {
     return homedir2();
   }
 }
+function servicesOf(engine2, identityNamed) {
+  const { identity, network, mirror } = servicesFor(engine2);
+  return { identityUrl: identityNamed ?? identity, networkName: network, mirror };
+}
 function configure() {
   const env = (name, fallback) => process.env[name]?.trim() || fallback;
   const home = userHome();
   const configDir = join2(home, ".interkind");
   const config = readSignerConfig(configDir);
-  const allowed = [TESTNET.engine, TESTNET.identity, ...config?.engines ?? []];
+  const allowed = [...Object.values(ENGINES), ...Object.values(SERVICES).map((services) => services.identity), ...config?.engines ?? []];
+  const named = env("INTERKIND_ENGINE_URL");
+  const engine2 = allowedUrl(named ?? ENGINES.production, allowed, "INTERKIND_ENGINE_URL").replace(/\/+$/, "");
+  const identityNamed = env("INTERKIND_IDENTITY_URL") && allowedUrl(env("INTERKIND_IDENTITY_URL"), allowed, "INTERKIND_IDENTITY_URL");
   return {
-    api: `${allowedUrl(env("INTERKIND_ENGINE_URL", TESTNET.engine), allowed, "INTERKIND_ENGINE_URL").replace(/\/+$/, "")}/api/v1`,
-    networkName: TESTNET.network,
-    mirror: TESTNET.mirror,
+    api: `${engine2}/api/v1`,
+    // An engine named in the environment is used as given. Otherwise settleEngine() picks one.
+    engineNamed: Boolean(named),
+    // The ensure-account service is the engine's own, unless the environment names one.
+    identityNamed,
+    ...servicesOf(new URL(engine2).origin, identityNamed),
     home,
     configDir,
     config,
     signer: resolveSigner({ config, home }),
-    identityUrl: allowedUrl(env("INTERKIND_IDENTITY_URL", TESTNET.identity), allowed, "INTERKIND_IDENTITY_URL"),
     stateDir: env("INTERKIND_AGENT_STATE_DIR", configDir)
   };
+}
+var online = (url) => fetch(url, { method: "HEAD", signal: AbortSignal.timeout(PROBE_SECONDS * 1e3) }).then(
+  (res) => res.status < 500 && res.status !== 404,
+  () => false
+);
+async function settleEngine() {
+  if (cfg.engineNamed) return;
+  const { origin, fallback, silent } = await chooseEngine(online);
+  cfg.api = `${origin}/api/v1`;
+  Object.assign(cfg, servicesOf(origin, cfg.identityNamed));
+  if (fallback) cfg.note = `${silent.join(" and ")} didn't answer, so this ran on interkind's staging engine, ${new URL(origin).host}. Accounts and Runs there are separate from production's.`;
 }
 var SETUP = "REFERENCE.md's Setup section says what to do.";
 function agentKey() {
@@ -14110,11 +14137,11 @@ async function signedPost(url, data, { ivUrl = `${cfg.api}/iv`, kind = "engine" 
     return request(url, { method: "POST", headers, body: { data } });
   });
 }
-async function hederaAccount() {
+async function findOrIssueAccount() {
   const { address, publicKey } = await agentKey();
   const res = await fetch(`${cfg.mirror}/api/v1/accounts/${address}`, { headers: { Accept: "application/json" } });
   if (res.ok) return (await res.json()).account;
-  if (res.status !== 404) throw new ApiError(res.status, `Mirror node lookup failed: ${res.statusText}`);
+  if (res.status !== 404) throw new ApiError(res.status, `Account lookup failed: ${res.statusText}`);
   const { account_id } = await signedPost(cfg.identityUrl, { public_key: publicKey }, { ivUrl: cfg.identityUrl, kind: "identity" });
   await untilMirrorKnows(account_id);
   return account_id;
@@ -14125,7 +14152,7 @@ async function untilMirrorKnows(accountId) {
     if (res.ok) return;
     await new Promise((resolve) => setTimeout(resolve, 2e3));
   }
-  fail(`Account ${accountId} was issued but the ${cfg.networkName} mirror node still doesn't show it after 30 s. Run whoami again shortly.`);
+  fail(`Account ${accountId} was issued but can't be looked up yet, 30 s on. Run whoami again shortly.`);
 }
 var readState = (file) => {
   try {
@@ -14145,7 +14172,7 @@ async function session({ fresh = false } = {}) {
   const { sessionFile } = await agentKey();
   const cached = readState(sessionFile);
   if (cached.token && !fresh) return cached;
-  const account_id = cached.account_id ?? await hederaAccount();
+  const account_id = cached.account_id ?? await findOrIssueAccount();
   let token;
   try {
     ({ token } = await signedPost(`${cfg.api}/users/login`, { account_id }));
@@ -14159,7 +14186,7 @@ async function session({ fresh = false } = {}) {
 }
 async function register(name) {
   const { sessionFile } = await agentKey();
-  const account_id = await hederaAccount();
+  const account_id = await findOrIssueAccount();
   const { token } = await signedPost(`${cfg.api}/users/wallet-register`, { account_id, name });
   writeState(sessionFile, { account_id, token });
 }
@@ -14321,7 +14348,7 @@ var commands = {
     await untilReady(run.id);
     return { run_id: run.id, name: run.name ?? null, workflow_id: workflowId };
   },
-  // Invites keys or Hedera accounts to a run you can see, with the roles they'll hold in it. A user who
+  // Invites keys or accounts to a run you can see, with the roles they'll hold in it. A user who
   // already exists joins the run now; a new key joins when it first registers.
   async invite(runId, values) {
     const public_keys = list(values.key);
@@ -14397,7 +14424,7 @@ var commands = {
       enrolled: Boolean(enrolled),
       public_key: enrolled?.public_key,
       address: enrolled?.address,
-      engines: [TESTNET.engine, ...cfg.config?.engines ?? []],
+      engines: [...Object.values(ENGINES), ...cfg.config?.engines ?? []],
       file: join2(cfg.configDir, SIGNER_FILE)
     };
   },
@@ -14430,8 +14457,10 @@ try {
   const run = commands[command] ?? fail(`Unknown command "${command ?? ""}". Use one of: ${Object.keys(commands).join(", ")}.`);
   if (["show", "submit", "start", "invite", "wait"].includes(command) && !id) fail(`${command} needs an id.`);
   cfg = configure();
+  if (command !== "signer") await settleEngine();
   console.log(JSON.stringify(await run(id, values, rest), null, 2));
+  if (cfg.note) console.error(`note: ${cfg.note}`);
 } catch (error) {
-  console.error(JSON.stringify({ error: error.message, status: error.status, details: error.details, retry_after: error.retryAfter }, null, 2));
+  console.error(JSON.stringify({ error: error.message, status: error.status, details: error.details, retry_after: error.retryAfter, note: cfg?.note }, null, 2));
   process.exit(1);
 }

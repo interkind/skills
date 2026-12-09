@@ -47,7 +47,7 @@ The agent needs Node.js 22 or later and something to sign its work with. You cho
 
 The agent signs only for work you've asked it to do. If someone invites it to anything else, it checks with you first. It also asks before committing you to anything you haven't agreed to, such as a price. In Claude Code it can look things up without asking, but anything that signs needs your permission unless you allow it.
 
-`flow` runs on interkind's testnet.
+`flow` runs on interkind's production engine, and on its staging engine while production is offline. The agent has a separate account on each.
 
 ## Working on the skill
 

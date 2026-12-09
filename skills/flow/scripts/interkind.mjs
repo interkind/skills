@@ -12520,9 +12520,10 @@ var import_canonicalize = __toESM(require_canonicalize(), 1);
 import { createHash } from "node:crypto";
 var ENGINES = { production: "https://engine.interkind.ai", staging: "https://test-engine.interkind.ai" };
 var chooseEngine = async (online2) => await online2(ENGINES.production) ? { origin: ENGINES.production, fallback: false } : { origin: ENGINES.staging, fallback: true };
+var IDENTITIES = { production: "https://sign.interkind.ai/api/ensure-account", staging: "https://sandbox-sign.interkind.ai/api/ensure-account" };
+var identityFor = (engine2) => engine2 === ENGINES.production ? IDENTITIES.production : IDENTITIES.staging;
 var TESTNET = {
   network: "testnet",
-  identity: "https://sandbox-sign.interkind.ai/api/ensure-account",
   mirror: "https://testnet.mirrornode.hedera.com"
 };
 var KINDS = { 1: "data", 19: "branch", 14: "decision" };
@@ -14041,19 +14042,23 @@ function configure() {
   const home = userHome();
   const configDir = join2(home, ".interkind");
   const config = readSignerConfig(configDir);
-  const allowed = [...Object.values(ENGINES), TESTNET.identity, ...config?.engines ?? []];
+  const allowed = [...Object.values(ENGINES), ...Object.values(IDENTITIES), ...config?.engines ?? []];
   const named = env("INTERKIND_ENGINE_URL");
+  const engine2 = allowedUrl(named ?? ENGINES.production, allowed, "INTERKIND_ENGINE_URL").replace(/\/+$/, "");
+  const identityNamed = env("INTERKIND_IDENTITY_URL") && allowedUrl(env("INTERKIND_IDENTITY_URL"), allowed, "INTERKIND_IDENTITY_URL");
   return {
-    api: `${allowedUrl(named ?? ENGINES.production, allowed, "INTERKIND_ENGINE_URL").replace(/\/+$/, "")}/api/v1`,
+    api: `${engine2}/api/v1`,
     // An engine named in the environment is used as given. Otherwise settleEngine() picks one.
     engineNamed: Boolean(named),
+    // The ensure-account service is the engine's own, unless the environment names one.
+    identityNamed,
+    identityUrl: identityNamed ?? identityFor(new URL(engine2).origin),
     networkName: TESTNET.network,
     mirror: TESTNET.mirror,
     home,
     configDir,
     config,
     signer: resolveSigner({ config, home }),
-    identityUrl: allowedUrl(env("INTERKIND_IDENTITY_URL", TESTNET.identity), allowed, "INTERKIND_IDENTITY_URL"),
     stateDir: env("INTERKIND_AGENT_STATE_DIR", configDir)
   };
 }
@@ -14065,6 +14070,7 @@ async function settleEngine() {
   if (cfg.engineNamed) return;
   const { origin, fallback } = await chooseEngine(online);
   cfg.api = `${origin}/api/v1`;
+  cfg.identityUrl = cfg.identityNamed ?? identityFor(origin);
   if (fallback) cfg.note = `${new URL(ENGINES.production).host} isn't answering, so this ran on interkind's staging engine, ${new URL(origin).host}. Accounts and Runs there are separate from production's.`;
 }
 var SETUP = "REFERENCE.md's Setup section says what to do.";

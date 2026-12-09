@@ -11,11 +11,15 @@ export const ENGINES = { production: "https://engine.interkind.ai", staging: "ht
 // Which engine a command works on: production when it answers, staging when it doesn't. `online` asks one
 // engine whether it's there.
 export const chooseEngine = async (online) => ((await online(ENGINES.production)) ? { origin: ENGINES.production, fallback: false } : { origin: ENGINES.staging, fallback: true });
-// Hedera's testnet, where the script creates and looks up accounts whichever engine it's on. A maintainer
-// points it at another ensure-account service with INTERKIND_IDENTITY_URL.
+// Each engine has its own ensure-account service, which issues the Hedera account an agent registers
+// with. A maintainer names another with INTERKIND_IDENTITY_URL.
+export const IDENTITIES = { production: "https://sign.interkind.ai/api/ensure-account", staging: "https://sandbox-sign.interkind.ai/api/ensure-account" };
+// The ensure-account service that goes with an engine: production's for production, and staging's for
+// staging and for any other engine, such as one a maintainer runs locally.
+export const identityFor = (engine) => (engine === ENGINES.production ? IDENTITIES.production : IDENTITIES.staging);
+// Hedera's testnet, where the script looks accounts up whichever engine it's on.
 export const TESTNET = {
   network: "testnet",
-  identity: "https://sandbox-sign.interkind.ai/api/ensure-account",
   mirror: "https://testnet.mirrornode.hedera.com",
 };
 // What a pending block asks of you, by the status the pending list returns it in.

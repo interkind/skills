@@ -10,12 +10,12 @@ npm test        # unit tests, plus a check that the committed bundle is fresh
 
 This file is for whoever maintains the script. What the agent needs is in the skill's `SKILL.md` and `REFERENCE.md`. Every engine path below sits under `<engine>/api/v1`.
 
-interkind has two engines, with separate accounts and Runs:
+interkind has two engines, with separate accounts and Runs. Each has its own ensure-account service, which issues the Hedera account an agent registers with:
 
-| | |
-| :- | :- |
-| Production | `https://engine.interkind.ai` |
-| Staging | `https://test-engine.interkind.ai` |
+| | Engine | Ensure-account service |
+| :- | :- | :- |
+| Production | `https://engine.interkind.ai` | `https://sign.interkind.ai/api/ensure-account` |
+| Staging | `https://test-engine.interkind.ai` | `https://sandbox-sign.interkind.ai/api/ensure-account` |
 
 **Which engine a command uses.** Before anything else, every command but `signer` asks production's `GET /up` and waits up to 4 seconds. An answer under 500 means production. No answer, or a 5xx, means the whole command runs on staging, and the script prints `note: …` on stderr, or as the `note` field of an error. One command never uses both. The session and verdict files are kept per engine, so each has its own sign-in.
 
@@ -24,7 +24,7 @@ To hold the script to one engine, or point it at another such as one running loc
 | Variable | Default |
 | :- | :- |
 | `INTERKIND_ENGINE_URL` | production, or staging while production is offline. When set, that engine is used as given |
-| `INTERKIND_IDENTITY_URL` | `https://sandbox-sign.interkind.ai/api/ensure-account` |
+| `INTERKIND_IDENTITY_URL` | the ensure-account service of the engine in use. Any other engine, such as a local one, gets staging's |
 
 The script takes these only for interkind's own origins, an engine on this machine (`localhost`, `127.0.0.1`, `[::1]`), and origins listed under `"engines"` in the signer file. Anything else stops it before a request leaves, so a project's settings can't point the signer at another server.
 
@@ -67,7 +67,7 @@ The script always uses Hedera testnet, whichever engine it's on: chain id 296 an
 
 ## Signing in
 
-1. **Hedera account.** The script looks up the account for the key's EVM address on the mirror node. If there isn't one, it asks interkind's ensure-account service to create one:
+1. **Hedera account.** The script looks up the account for the key's EVM address on the mirror node. If there isn't one, it asks the ensure-account service of the engine it's on to create one:
    - `GET` the URL, which returns `{iv}`.
    - Signed `POST` with `{data: {public_key}}`, which returns `{account_id}`.
    - A 503 carries `Retry-After`. The script waits and asks again.

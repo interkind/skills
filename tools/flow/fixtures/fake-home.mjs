@@ -1,22 +1,23 @@
 // Preloaded by the CLI tests (node --import). The script finds the user's home through os.userInfo(),
 // which no environment variable moves, so the tests move it here. With TEST_BANKR_KEY set, Bankr's
 // wallet API is answered by that key, so nothing leaves the machine. With TEST_TTY set, the script sees a
-// terminal on stdin and stderr, as it does when the user runs it themselves. The script's two engines are
-// fixed addresses, so TEST_ENGINES maps an engine's origin to a stand-in on this machine, and an engine it
-// leaves out is offline: no test reaches the real ones.
+// terminal on stdin and stderr, as it does when the user runs it themselves. The script's engines, their
+// ensure-account services and the mirror node are fixed addresses, so TEST_ENGINES maps each one's origin
+// to a stand-in on this machine, and one it leaves out is offline: no test reaches the real ones.
 import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
-import { ENGINES } from "../src/lib.mjs";
+import { ENGINES, IDENTITIES, TESTNET } from "../src/lib.mjs";
 
 const real = os.userInfo;
 os.userInfo = (...args) => ({ ...real(...args), homedir: process.env.TEST_HOME });
 syncBuiltinESMExports();
 
 const standIns = JSON.parse(process.env.TEST_ENGINES ?? "{}");
+const fixed = [...Object.values(ENGINES), ...Object.values(IDENTITIES), TESTNET.mirror].map((url) => new URL(url).origin);
 const networkFetch = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
   const { origin, pathname, search } = new URL(String(url));
-  if (!Object.values(ENGINES).includes(origin)) return networkFetch(url, init);
+  if (!fixed.includes(origin)) return networkFetch(url, init);
   if (!standIns[origin]) throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ENOTFOUND" } });
   return networkFetch(`${standIns[origin]}${pathname}${search}`, init);
 };

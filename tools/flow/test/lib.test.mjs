@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createHash } from "node:crypto";
 import { hashMessage, recoverMessageAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { ENGINES, allowedUrl, checkIv, chooseEngine, dataHash, describe as describeStep, lineOf, outcomeOf, parsePrivateKey, prepare, signedText, validate, waitFor, waitingOf, webhookUrl, workflowOf } from "../src/lib.mjs";
+import { ENGINES, allowedUrl, checkIv, chooseEngine, identityFor, dataHash, describe as describeStep, lineOf, outcomeOf, parsePrivateKey, prepare, signedText, validate, waitFor, waitingOf, webhookUrl, workflowOf } from "../src/lib.mjs";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,6 +26,12 @@ test("chooseEngine takes production when it answers and staging when it doesn't"
   assert.deepEqual(await chooseEngine(ask(true)), { origin: "https://engine.interkind.ai", fallback: false });
   assert.deepEqual(await chooseEngine(ask(false)), { origin: "https://test-engine.interkind.ai", fallback: true });
   assert.deepEqual(asked, [ENGINES.production, ENGINES.production]);
+});
+
+test("identityFor gives each engine its own ensure-account service, and staging's to any other engine", () => {
+  assert.equal(identityFor("https://engine.interkind.ai"), "https://sign.interkind.ai/api/ensure-account");
+  assert.equal(identityFor("https://test-engine.interkind.ai"), "https://sandbox-sign.interkind.ai/api/ensure-account");
+  assert.equal(identityFor("http://127.0.0.1:8000"), "https://sandbox-sign.interkind.ai/api/ensure-account");
 });
 
 test("webhookUrl takes https anywhere, and http only on this machine", () => {

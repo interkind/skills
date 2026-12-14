@@ -318,7 +318,7 @@ test("webhook refuses a URL that isn't https before it signs in", async () => {
 
 test("webhook sets a URL only with the user at a terminal, so its secret never reaches an agent", async (t) => {
   const hook = "https://agents.example.com/hook";
-  const engine = await fakeEngine(t, { answers: { "PUT /api/v1/me/webhook": { data: { url: hook, secret: "whsec_only_for_the_user" } }, "GET /api/v1/me/webhook": { data: { url: hook } } } });
+  const engine = await fakeEngine(t, { answers: { "PUT /api/v1/me/webhook": { data: { url: hook, secret: "whsec_only_for_the_user" } }, "GET /api/v1/me/webhook": { data: { url: hook, secret: "whsec_only_for_the_user" } } } });
   const home = mkdtempSync(join(tmpdir(), "home-"));
   const env = { home, INTERKIND_AGENT_PRIVATE_KEY: KEY, ...engine.seed(home, keySigner(KEY).identity.publicKey) };
 
@@ -332,7 +332,8 @@ test("webhook sets a URL only with the user at a terminal, so its secret never r
   assert.deepEqual(user.json, { webhook_url: hook, secret: "whsec_only_for_the_user" });
   assert.deepEqual(engine.requests.find((request) => request.method === "PUT").body, { url: hook });
 
-  // Reading the URL back carries no secret, so an agent may still do that.
+  // Reading the URL back prints the URL alone, even when the engine sends the secret with it, so an agent
+  // may still do that.
   const shown = await run(["webhook"], env);
   assert.equal(shown.status, 0, shown.stderr);
   assert.deepEqual(shown.json, { webhook_url: hook });

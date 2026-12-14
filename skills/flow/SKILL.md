@@ -57,7 +57,7 @@ Give the user this link, with the Run's id in place of `<run id>`, in your first
    node <skill folder>/scripts/interkind.mjs submit <id> --action <action> --data=@step.json
    ```
 
-   Write the JSON to the file first, e.g. `{"price_per_gpu_hour": 2.95, "notes": "Our best price on net 60, and it's final."}`. A quoted heredoc (`--data=- <<'JSON'`) works too where the tool you run in allows it; some refuse it as a command they can't check.
+   Write the JSON to the file first, e.g. `{"price_per_gpu_hour": 2.95, "notes": "Our best price on net 60, and it's final."}`.
 
    Run `pending` again after each pass, because a submit often opens your role's next step. The queue is done when every `data` and `decision` step in `waiting` is one you've noted as blocked, left for someone else or asked the user about.
 3. **Report.** Tell the user, in plain words (see [Words to use](#words-to-use)):

@@ -22,7 +22,7 @@ import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { ApiError, DECISIONS, describe, fail, kindOf, lineOf, outcomeOf, prepare, runName, validate, waitFor, waitingOf, webhookUrl, workflowOf } from "./lib.mjs";
 import { SIGNER_FILE, bankrApiKey, bankrSigner, enrol, enrolCommand, proofHeaders, readSignerConfig, resolveSigner, writeSignerConfig } from "./signer.mjs";
-import { TARGET, endpoints } from "./target.mjs";
+import { TARGET, endpoints, maintainerSigner } from "./target.mjs";
 
 const MAX_TRIES = 4;
 // Statuses that mean "try the same call again": throttled, or the engine can't tell yet.
@@ -61,14 +61,14 @@ function configure() {
     home,
     configDir,
     config,
-    signer: resolveSigner({ config, home }),
+    signer: resolveSigner({ config, home, maintainer: maintainerSigner }),
     stateDir: env("INTERKIND_AGENT_STATE_DIR", configDir),
   };
 }
 
 const SETUP = "REFERENCE.md's Setup section says what to do.";
 
-// The agent's address and public key, and the files its state lives in. A maintainer's raw key knows
+// The agent's address and public key, and the files its state lives in. A maintainer's raw key (staging only) knows
 // its own. Any other signer signs nothing until the user has enrolled it, which is what puts its key in
 // the signer file: a Bankr login found on the machine may be the user's own, so it waits for their go-ahead.
 function agentKey() {

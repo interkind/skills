@@ -40,7 +40,8 @@ export function bankrSigner(apiKey) {
   };
 }
 
-// A raw secp256k1 key, for maintainers: tests and local engines. Its public key is known up front.
+// A raw secp256k1 key, for maintainers: tests and local engines. Its public key is known up front. Only
+// the staging build reaches it, through its target's maintainerSigner.
 export function keySigner(raw) {
   const account = privateKeyToAccount(parsePrivateKey(raw));
   return {
@@ -287,14 +288,13 @@ export function bankrApiKey({ env = process.env, home = homedir() } = {}) {
   }
 }
 
-// The signer file decides when there is one. Without it: INTERKIND_AGENT_PRIVATE_KEY for maintainers,
-// else a Bankr login, which signs nothing until the user enrols it, else none. The environment can
-// choose between these and carry their credentials. It can never name a program.
-export function resolveSigner({ env = process.env, config = null, home = homedir() } = {}) {
+// The signer file decides when there is one. Without it: the build's maintainer signer, which only
+// staging has (INTERKIND_AGENT_PRIVATE_KEY), else a Bankr login, which signs nothing until the user enrols
+// it, else none. The environment can choose between these and carry their credentials. It can never name
+// a program, and in production it can never supply a key.
+export function resolveSigner({ env = process.env, config = null, home = homedir(), maintainer = () => undefined } = {}) {
   if (config?.signer === "command") return commandSigner(config, { home });
   const apiKey = bankrApiKey({ env });
   if (config?.signer === "bankr") return apiKey ? bankrSigner(apiKey) : undefined;
-  const raw = env.INTERKIND_AGENT_PRIVATE_KEY?.trim();
-  if (raw) return keySigner(raw);
-  return apiKey ? bankrSigner(apiKey) : undefined;
+  return maintainer(env) ?? (apiKey ? bankrSigner(apiKey) : undefined);
 }

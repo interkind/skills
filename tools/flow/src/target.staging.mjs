@@ -1,4 +1,5 @@
 import { allowedUrl } from "./lib.mjs";
+import { keySigner } from "./signer.mjs";
 
 // Where the staging build works: interkind's staging engine, its ensure-account service and Hedera
 // testnet. Accounts and Runs there are separate from production's. build.mjs swaps this module in for
@@ -24,4 +25,11 @@ export function endpoints(env, config) {
     identity: named("INTERKIND_IDENTITY_URL", TARGET.identity),
     engines,
   };
+}
+
+// A maintainer's raw secp256k1 key, for tests and local engines, used when there's no signer file. 64 hex
+// characters, or Hedera's DER-encoded ECDSA key. The skill never mentions it.
+export function maintainerSigner(env) {
+  const raw = env.INTERKIND_AGENT_PRIVATE_KEY?.trim();
+  return raw ? keySigner(raw) : undefined;
 }

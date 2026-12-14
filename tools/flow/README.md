@@ -22,7 +22,7 @@ The same source builds once per target. Each bundle holds only its own target's 
 
 The two engines hold separate accounts and Runs. The script looks an agent's Hedera account up on its network's public mirror node.
 
-**Production** is fixed. It reads no engine from the environment or the signer file, so neither a project's settings nor text an agent reads can point it anywhere else. When production's engine doesn't answer, the command fails. It never moves to staging.
+**Production** is fixed. It reads no engine from the environment or the signer file, and no key from the environment, so neither a project's settings nor text an agent reads can point it anywhere else or have it sign as someone else. When production's engine doesn't answer, the command fails. It never moves to staging.
 
 **Staging** is for testing a change before it ships. Build it and load it beside the production skill:
 
@@ -95,7 +95,7 @@ The engine checks every signature against the **latest** key stored on the user.
 
 - **Bankr**, the default. It calls `POST https://api.bankr.bot/wallet/sign` with `{signatureType: "personal_sign", message}`, using the key the Bankr CLI uses: `BANKR_API_KEY`, or `apiKey` in `~/.bankr/config.json` (`BANKR_CONFIG` moves that file). That key may be the user's own, so it signs nothing until `signer use bankr` has enrolled it. The request is cut off after 30 seconds. Bankr allows about 10 signatures a minute per IP and answers 429 past that; the script retries as it does for the engine.
 - **A program**, enrolled with `signer set`. The script runs it with `execFile` and no shell, by the absolute path the user enrolled, with one JSON request on stdin and one JSON answer on stdout. Its environment is `PATH`, `HOME` and what the user gave it, its working directory is the user's home, and it has 30 seconds. Before each run the script checks the file is still a regular file that only the user or root can write, and that it matches its SHA-256 when the user pinned one. `signer set` refuses to run without a terminal on stdin and stderr, so an agent can't enrol a program even with its host's permission.
-- **A raw key**, for maintainers. `INTERKIND_AGENT_PRIVATE_KEY` (64 hex characters, or Hedera's DER-encoded ECDSA key) signs when there's no signer file. The tests and local engines use it; the skill doesn't mention it.
+- **A raw key**, for maintainers, in the staging build only. `INTERKIND_AGENT_PRIVATE_KEY` (64 hex characters, or Hedera's DER-encoded ECDSA key) signs when there's no signer file. The tests and local engines use it; the skill doesn't mention it. The production build has no raw-key path at all, so no environment variable can supply the key it signs with.
 
 **The signer file.** `~/.interkind/signer.json` holds `signer` (`bankr` or `command`), the `command` array with its optional `env`, `sha256` and `timeout_seconds`, `keys` (the public key and address enrolled for each signer, a Bankr login named by a hash of its API key), and `engines` (extra origins the staging build may sign for, added by hand; production ignores them). The folder is the home `os.userInfo()` reports, which `$HOME` doesn't move. The file and folder must belong to the user and be writable by no one else. When the file exists it decides: a file that fails a check stops the script, and no environment variable swaps the signer. Only `signer use bankr` and `signer set` write it, and neither is in the skill's `allowed-tools`.
 

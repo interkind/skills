@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { recoverMessageAddress } from "viem";
 import { OUTFILE, bundle } from "../build.mjs";
 import { dataHash, signedText } from "../src/lib.mjs";
-import { keySigner } from "../src/signer.mjs";
+import { bankrSigner, keySigner } from "../src/signer.mjs";
 import { TARGET as PRODUCTION } from "../src/target.production.mjs";
 import { TARGET as STAGING } from "../src/target.staging.mjs";
 
@@ -37,6 +37,14 @@ const run = (args, { home = mkdtempSync(join(tmpdir(), "home-")), script = STAGI
 const signerFile = (home, config) => {
   mkdirSync(join(home, ".interkind"), { recursive: true, mode: 0o700 });
   writeFileSync(join(home, ".interkind", "signer.json"), JSON.stringify(config), { mode: 0o600 });
+};
+
+// The production build takes no key from the environment, so its tests sign as a user's agent does: with
+// a Bankr login (the fixture answers Bankr's API with KEY) that's enrolled in the signer file.
+const enrolledBankr = (home) => {
+  const { publicKey, address } = keySigner(KEY).identity;
+  signerFile(home, { signer: "bankr", keys: { [bankrSigner("bk_test").id]: { public_key: publicKey, address } } });
+  return { BANKR_API_KEY: "bk_test", TEST_BANKR_KEY: KEY };
 };
 
 // A stand-in engine on this machine: it issues ivs, takes a sign-in and answers /users/me.
@@ -138,7 +146,7 @@ test("the production build works only on production, whatever the environment na
     // A session for each, and always one for production, so the script asks production's engine first.
     for (const [origin, engine] of Object.entries({ [PRODUCTION.engine]: Object.values(standIns)[0], ...standIns })) engine.seed(home, identity.publicKey, { as: origin });
     const urls = Object.fromEntries(Object.entries(standIns).map(([origin, engine]) => [origin, engine.url]));
-    return run(["whoami"], { home, script: OUTFILE, INTERKIND_AGENT_PRIVATE_KEY: KEY, INTERKIND_AGENT_STATE_DIR: join(home, "state"), TEST_ENGINES: JSON.stringify(urls), ...env });
+    return run(["whoami"], { home, script: OUTFILE, ...enrolledBankr(home), INTERKIND_AGENT_STATE_DIR: join(home, "state"), TEST_ENGINES: JSON.stringify(urls), ...env });
   };
 
   // An engine or ensure-account service named in the environment is ignored, even one on this machine.
@@ -156,6 +164,12 @@ test("the production build works only on production, whatever the environment na
   assert.equal(offline.status, 1);
   assert.match(offline.json.error, /^Can't reach https:\/\/engine\.interkind\.ai/);
   assert.deepEqual(paths(standby), []);
+});
+
+test("the production build takes no key from the environment", async () => {
+  const { status, json } = await run(["whoami"], { script: OUTFILE, INTERKIND_AGENT_PRIVATE_KEY: KEY });
+  assert.equal(status, 1);
+  assert.match(json.error, /No signer is set up/);
 });
 
 test("the production build signs only for production, whatever the signer file lists", async () => {
@@ -199,7 +213,8 @@ test("each build gets a new agent's Hedera account from its own ensure-account s
       [origin(PRODUCTION.mirror)]: mainnet.url,
       [origin(STAGING.mirror)]: testnet.url,
     };
-    const result = await run(["whoami"], { home, script, INTERKIND_AGENT_PRIVATE_KEY: KEY, TEST_ENGINES: JSON.stringify(standIns) });
+    const signer = script === OUTFILE ? enrolledBankr(home) : { INTERKIND_AGENT_PRIVATE_KEY: KEY };
+    const result = await run(["whoami"], { home, script, ...signer, TEST_ENGINES: JSON.stringify(standIns) });
     return { ...result, production, sandbox, mainnet, testnet };
   };
   const posted = (service) => service.requests.filter((request) => request.method === "POST").map((request) => request.path);

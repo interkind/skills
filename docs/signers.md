@@ -102,7 +102,7 @@ The text is the `iv` followed by the hex SHA-256 of the data's canonical JSON (R
 
 - **The signer file.** Your choice lives in `~/.interkind/signer.json`, in the home folder the system reports, with the public key you enrolled. No flag, environment variable or project file can name a program. The file and its folder must belong to you and be writable by nobody else, or the script stops.
 - **Every signature.** The script recovers the key from each signature and sends nothing unless it is the enrolled key.
-- **The engine.** It signs only for interkind's two engines (production and staging), an engine on this machine, and any origin you list under `"engines"` in the signer file.
+- **The engine.** It signs only for interkind's engine, whose address is fixed in the script. No environment variable or file can point it at another.
 
 One limit to know: a program running as you, with a shell of its own, can rewrite your files, the signer file included. These checks keep text an agent reads, a project's settings and the environment from choosing your signer. They don't replace your agent's sandbox.
 

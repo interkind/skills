@@ -20,13 +20,13 @@ import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
-import { ApiError, DECISIONS, ENGINES, SERVICES, allowedUrl, chooseEngine, servicesFor, describe, fail, kindOf, lineOf, outcomeOf, prepare, runName, validate, waitFor, waitingOf, webhookUrl, workflowOf } from "./lib.mjs";
+import { ApiError, DECISIONS, describe, fail, kindOf, lineOf, outcomeOf, prepare, runName, validate, waitFor, waitingOf, webhookUrl, workflowOf } from "./lib.mjs";
 import { SIGNER_FILE, bankrApiKey, bankrSigner, enrol, enrolCommand, proofHeaders, readSignerConfig, resolveSigner, writeSignerConfig } from "./signer.mjs";
+import { TARGET, endpoints } from "./target.mjs";
 
 const MAX_TRIES = 4;
 // Statuses that mean "try the same call again": throttled, or the engine can't tell yet.
 const RETRYABLE = [429, 503];
-const PROBE_SECONDS = 4;
 
 let cfg;
 
@@ -44,54 +44,26 @@ function userHome() {
   }
 }
 
-// The ensure-account service, Hedera network and mirror node that go with an engine.
-function servicesOf(engine, identityNamed) {
-  const { identity, network, mirror } = servicesFor(engine);
-  return { identityUrl: identityNamed ?? identity, networkName: network, mirror };
-}
-
+// The build's target settles the engine, its ensure-account service, the Hedera network and the mirror
+// node. Only the staging build lets a maintainer point it at another engine (see target.staging.mjs).
 function configure() {
   const env = (name, fallback) => process.env[name]?.trim() || fallback;
   const home = userHome();
   const configDir = join(home, ".interkind");
   const config = readSignerConfig(configDir);
-  const allowed = [...Object.values(ENGINES), ...Object.values(SERVICES).map((services) => services.identity), ...(config?.engines ?? [])];
-  const named = env("INTERKIND_ENGINE_URL");
-  const engine = allowedUrl(named ?? ENGINES.production, allowed, "INTERKIND_ENGINE_URL").replace(/\/+$/, "");
-  const identityNamed = env("INTERKIND_IDENTITY_URL") && allowedUrl(env("INTERKIND_IDENTITY_URL"), allowed, "INTERKIND_IDENTITY_URL");
+  const { engine, identity, engines } = endpoints(env, config);
   return {
     api: `${engine}/api/v1`,
-    // An engine named in the environment is used as given. Otherwise settleEngine() picks one.
-    engineNamed: Boolean(named),
-    // The ensure-account service is the engine's own, unless the environment names one.
-    identityNamed,
-    ...servicesOf(new URL(engine).origin, identityNamed),
+    identityUrl: identity,
+    networkName: TARGET.network,
+    mirror: TARGET.mirror,
+    engines,
     home,
     configDir,
     config,
     signer: resolveSigner({ config, home }),
     stateDir: env("INTERKIND_AGENT_STATE_DIR", configDir),
   };
-}
-
-// Whether an address is there at all: any answer but a server error or a 404. This asks if the service is
-// up and has the route, not what it holds, so it's a HEAD, which asks the ensure-account service for no iv.
-const online = (url) =>
-  fetch(url, { method: "HEAD", signal: AbortSignal.timeout(PROBE_SECONDS * 1000) }).then(
-    (res) => res.status < 500 && res.status !== 404,
-    () => false,
-  );
-
-// Settles which engine this command works on, before anything else is sent, so one command never
-// straddles two. Production comes first, and takes both its engine and its ensure-account service: with
-// either one offline the script works on staging and says so, because an account or Run on one engine
-// isn't on the other.
-async function settleEngine() {
-  if (cfg.engineNamed) return;
-  const { origin, fallback, silent } = await chooseEngine(online);
-  cfg.api = `${origin}/api/v1`;
-  Object.assign(cfg, servicesOf(origin, cfg.identityNamed));
-  if (fallback) cfg.note = `${silent.join(" and ")} didn't answer, so this ran on interkind's staging engine, ${new URL(origin).host}. Accounts and Runs there are separate from production's.`;
 }
 
 const SETUP = "REFERENCE.md's Setup section says what to do.";
@@ -512,7 +484,7 @@ const commands = {
       enrolled: Boolean(enrolled),
       public_key: enrolled?.public_key,
       address: enrolled?.address,
-      engines: [...Object.values(ENGINES), ...(cfg.config?.engines ?? [])],
+      engines: cfg.engines,
       file: join(cfg.configDir, SIGNER_FILE),
     };
   },
@@ -547,11 +519,8 @@ try {
   const run = commands[command] ?? fail(`Unknown command "${command ?? ""}". Use one of: ${Object.keys(commands).join(", ")}.`);
   if (["show", "submit", "start", "invite", "wait"].includes(command) && !id) fail(`${command} needs an id.`);
   cfg = configure();
-  // `signer` never talks to an engine, so it doesn't wait to find one.
-  if (command !== "signer") await settleEngine();
   console.log(JSON.stringify(await run(id, values, rest), null, 2));
-  if (cfg.note) console.error(`note: ${cfg.note}`);
 } catch (error) {
-  console.error(JSON.stringify({ error: error.message, status: error.status, details: error.details, retry_after: error.retryAfter, note: cfg?.note }, null, 2));
+  console.error(JSON.stringify({ error: error.message, status: error.status, details: error.details, retry_after: error.retryAfter }, null, 2));
   process.exit(1);
 }

@@ -4,31 +4,41 @@ The source of the `flow` skill's one script. `build.mjs` bundles `src/` and its 
 
 ```bash
 npm install
-npm run build   # after every change to src/
-npm test        # unit tests, plus a check that the committed bundle is fresh
+npm run build           # after every change to src/: the production bundle, committed
+npm run build:staging   # the staging plugin, in dist/staging (not committed)
+npm test                # unit tests, plus a check that the committed bundle is fresh
 ```
 
 This file is for whoever maintains the script. What the agent needs is in the skill's `SKILL.md` and `REFERENCE.md`. Every engine path below sits under `<engine>/api/v1`.
 
-interkind has two engines, with separate accounts and Runs. Each has its own ensure-account service, which issues the Hedera account an agent registers with:
+## Two builds
 
-| | Engine | Ensure-account service | Hedera network |
-| :- | :- | :- | :- |
-| Production | `https://engine.interkind.ai` | `https://sign.interkind.ai/api/ensure-account` | mainnet |
-| Staging | `https://test-engine.interkind.ai` | `https://sandbox-sign.interkind.ai/api/ensure-account` | testnet |
+The same source builds once per target. Each bundle holds only its own target's addresses: `src/interkind.mjs` imports `./target.mjs`, and `build.mjs` resolves that to `src/target.production.mjs` or `src/target.staging.mjs`.
 
-An agent's Hedera account is on its engine's network, and the script looks accounts up on that network's public mirror node. Any other engine, such as a local one, gets staging's service and testnet.
+| Build | Engine | Ensure-account service | Hedera network | Where it goes |
+| :- | :- | :- | :- | :- |
+| Production | `https://engine.interkind.ai` | `https://accounts.interkind.ai/api/ensure-account` | mainnet | `skills/flow/scripts/interkind.mjs`, the skill everyone installs |
+| Staging | `https://test-engine.interkind.ai` | `https://sandbox-accounts.interkind.ai/api/ensure-account` | testnet | `dist/staging`, a plugin named `interkind-staging` |
 
-**Which engine a command uses.** Before anything else, every command but `signer` sends a `HEAD` to production's engine (`/up`) and to its ensure-account service, and waits up to 4 seconds for each. Production is used only when both answer, since a new agent can't get an account without the second. No answer, a 5xx or a 404 from either means the whole command runs on staging, and the script prints `note: …` on stderr, or as the `note` field of an error. One command never uses both. The session and verdict files are kept per engine, so each has its own sign-in.
+The two engines hold separate accounts and Runs. The script looks an agent's Hedera account up on its network's public mirror node.
 
-To hold the script to one engine, or point it at another such as one running locally, set these. They're for maintainers, so the skill doesn't mention them:
+**Production** is fixed. It reads no engine from the environment or the signer file, so neither a project's settings nor text an agent reads can point it anywhere else. When production's engine doesn't answer, the command fails. It never moves to staging.
+
+**Staging** is for testing a change before it ships. Build it and load it beside the production skill:
+
+```bash
+npm run build:staging
+claude --plugin-dir tools/flow/dist/staging   # from the repo root; the skill is /interkind-staging:flow
+```
+
+Its `SKILL.md` opens with a note that it's the staging build. To point it at another engine, such as one running locally, set these. They're for maintainers, so the skill doesn't mention them:
 
 | Variable | Default |
 | :- | :- |
-| `INTERKIND_ENGINE_URL` | production, or staging while production is offline. When set, that engine is used as given |
-| `INTERKIND_IDENTITY_URL` | the ensure-account service of the engine in use. Naming one doesn't change the Hedera network |
+| `INTERKIND_ENGINE_URL` | staging's engine. When set, that engine is used as given |
+| `INTERKIND_IDENTITY_URL` | staging's ensure-account service. Naming one doesn't change the Hedera network |
 
-The script takes these only for interkind's own origins, an engine on this machine (`localhost`, `127.0.0.1`, `[::1]`), and origins listed under `"engines"` in the signer file. Anything else stops it before a request leaves, so a project's settings can't point the signer at another server.
+The staging build takes these only for staging's own origins, an engine on this machine (`localhost`, `127.0.0.1`, `[::1]`), and origins listed under `"engines"` in the signer file. Anything else stops it before a request leaves, so a project's settings can't point the signer at another server. Any engine keeps testnet and its mirror node.
 
 ## Contents
 
@@ -87,7 +97,7 @@ The engine checks every signature against the **latest** key stored on the user.
 - **A program**, enrolled with `signer set`. The script runs it with `execFile` and no shell, by the absolute path the user enrolled, with one JSON request on stdin and one JSON answer on stdout. Its environment is `PATH`, `HOME` and what the user gave it, its working directory is the user's home, and it has 30 seconds. Before each run the script checks the file is still a regular file that only the user or root can write, and that it matches its SHA-256 when the user pinned one. `signer set` refuses to run without a terminal on stdin and stderr, so an agent can't enrol a program even with its host's permission.
 - **A raw key**, for maintainers. `INTERKIND_AGENT_PRIVATE_KEY` (64 hex characters, or Hedera's DER-encoded ECDSA key) signs when there's no signer file. The tests and local engines use it; the skill doesn't mention it.
 
-**The signer file.** `~/.interkind/signer.json` holds `signer` (`bankr` or `command`), the `command` array with its optional `env`, `sha256` and `timeout_seconds`, `keys` (the public key and address enrolled for each signer, a Bankr login named by a hash of its API key), and `engines` (extra origins the script may sign for, added by hand). The folder is the home `os.userInfo()` reports, which `$HOME` doesn't move. The file and folder must belong to the user and be writable by no one else. When the file exists it decides: a file that fails a check stops the script, and no environment variable swaps the signer. Only `signer use bankr` and `signer set` write it, and neither is in the skill's `allowed-tools`.
+**The signer file.** `~/.interkind/signer.json` holds `signer` (`bankr` or `command`), the `command` array with its optional `env`, `sha256` and `timeout_seconds`, `keys` (the public key and address enrolled for each signer, a Bankr login named by a hash of its API key), and `engines` (extra origins the staging build may sign for, added by hand; production ignores them). The folder is the home `os.userInfo()` reports, which `$HOME` doesn't move. The file and folder must belong to the user and be writable by no one else. When the file exists it decides: a file that fails a check stops the script, and no environment variable swaps the signer. Only `signer use bankr` and `signer set` write it, and neither is in the skill's `allowed-tools`.
 
 **Enrolment.** Few signers hand out a public key, so the script signs `interkind signer enrolment v1` with a random nonce and recovers the key. A signer that gives no `v` leaves two candidates, and a second signature over another nonce settles it. When the signer names an address (Bankr does), it must be the address of the recovered key, which is what turns away a contract wallet.
 

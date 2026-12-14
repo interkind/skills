@@ -8,6 +8,8 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { maintainerSigner as productionMaintainer } from "../src/target.production.mjs";
+import { maintainerSigner as stagingMaintainer } from "../src/target.staging.mjs";
 import { bankrApiKey, bankrSigner, checkedSignature, commandSigner, enrol, enrolCommand, keySigner, proofHeaders, readSignerConfig, resolveSigner, writeSignerConfig } from "../src/signer.mjs";
 
 const KEY = "0x4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318";
@@ -213,17 +215,21 @@ test("bankrApiKey reads the login the Bankr CLI uses: BANKR_API_KEY, then its co
   assert.equal(bankrApiKey({ env: { BANKR_API_KEY: "bk_env", BANKR_CONFIG: moved }, home }), "bk_env");
 });
 
-test("resolveSigner goes by the signer file, and without one by a maintainer's raw key, then Bankr", () => {
+test("resolveSigner goes by the signer file, and without one by staging's maintainer key, then Bankr", () => {
   const home = mkdtempSync(join(tmpdir(), "home-"));
   const none = { BANKR_CONFIG: join(home, "missing.json") };
-  assert.deepEqual(resolveSigner({ env: { ...none, INTERKIND_AGENT_PRIVATE_KEY: KEY, BANKR_API_KEY: "bk_env" } }).identity, keySigner(KEY).identity);
+  const maintainer = stagingMaintainer;
+  assert.deepEqual(resolveSigner({ env: { ...none, INTERKIND_AGENT_PRIVATE_KEY: KEY, BANKR_API_KEY: "bk_env" }, maintainer }).identity, keySigner(KEY).identity);
+  // Production has no maintainer signer, so the key in the environment is never used.
+  assert.match(resolveSigner({ env: { INTERKIND_AGENT_PRIVATE_KEY: KEY, BANKR_API_KEY: "bk_env" }, maintainer: productionMaintainer }).id, /^bankr-/);
+  assert.equal(resolveSigner({ env: { ...none, INTERKIND_AGENT_PRIVATE_KEY: KEY }, maintainer: productionMaintainer }), undefined);
   assert.match(resolveSigner({ env: { BANKR_API_KEY: "bk_env" } }).id, /^bankr-/);
   assert.equal(resolveSigner({ env: none }), undefined);
   // The file decides when there is one: no variable swaps the signer the user chose.
   const everything = { INTERKIND_AGENT_PRIVATE_KEY: KEY, BANKR_API_KEY: "bk_env" };
-  assert.equal(resolveSigner({ env: everything, config: { signer: "command", command: [FIXTURE] }, home }).kind, "command");
-  assert.equal(resolveSigner({ env: everything, config: { signer: "bankr" }, home }).kind, "bankr");
-  assert.equal(resolveSigner({ env: { ...none, INTERKIND_AGENT_PRIVATE_KEY: KEY }, config: { signer: "bankr" }, home }), undefined);
+  assert.equal(resolveSigner({ env: everything, config: { signer: "command", command: [FIXTURE] }, home, maintainer }).kind, "command");
+  assert.equal(resolveSigner({ env: everything, config: { signer: "bankr" }, home, maintainer }).kind, "bankr");
+  assert.equal(resolveSigner({ env: { ...none, INTERKIND_AGENT_PRIVATE_KEY: KEY }, config: { signer: "bankr" }, home, maintainer }), undefined);
 });
 
 test("the signer file is read only when it and its folder are the user's alone", { skip: !process.getuid }, () => {

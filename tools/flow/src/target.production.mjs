@@ -12,3 +12,7 @@ export const TARGET = {
 
 // The engine and ensure-account service a command uses, and the engines the script may sign for.
 export const endpoints = () => ({ engine: TARGET.engine, identity: TARGET.identity, engines: [TARGET.engine] });
+
+// No maintainer signer: production signs only with what the user enrolled in the signer file, or a Bankr
+// login they allow, never with a key from the environment.
+export const maintainerSigner = () => undefined;

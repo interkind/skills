@@ -4,14 +4,6 @@ import addFormats from "ajv-formats";
 import canonicalize from "canonicalize";
 import { createHash } from "node:crypto";
 
-// interkind's public testnet. A maintainer points the client at another engine with INTERKIND_ENGINE_URL
-// and INTERKIND_IDENTITY_URL; agents never set them.
-export const TESTNET = {
-  network: "testnet",
-  engine: "https://test-os.dovu.earth",
-  identity: "https://sandbox-sign.interkind.ai/api/ensure-account",
-  mirror: "https://testnet.mirrornode.hedera.com",
-};
 // What a pending block asks of you, by the status the pending list returns it in.
 export const KINDS = { 1: "data", 19: "branch", 14: "decision" };
 export const DECISIONS = ["approved", "modify", "rejected"];
@@ -55,7 +47,7 @@ export function webhookUrl(raw) {
 export function parsePrivateKey(raw) {
   let hex = raw.replace(/^0x/i, "").toLowerCase();
   if (hex.startsWith(DER_PREFIX)) hex = hex.slice(DER_PREFIX.length);
-  if (!/^[0-9a-f]{64}$/.test(hex)) fail("INTERKIND_AGENT_PRIVATE_KEY must be a secp256k1 private key: 64 hex characters, or Hedera's DER-encoded ECDSA key.");
+  if (!/^[0-9a-f]{64}$/.test(hex)) fail("INTERKIND_AGENT_PRIVATE_KEY must be a secp256k1 private key: 64 hex characters, or a DER-encoded ECDSA key.");
   return `0x${hex}`;
 }
 
@@ -71,9 +63,10 @@ export const signedText = (iv, data) => iv + dataHash(data);
 const IV_SHAPE = { engine: /^[0-9a-f]{32,128}$/, identity: /^[0-9a-f]{32}\.[0-9]{10,16}\.[0-9a-f]{64}$/ };
 export const checkIv = (iv, kind) => (typeof iv === "string" && IV_SHAPE[kind].test(iv) ? iv : fail(`The ${kind === "engine" ? "engine" : "ensure-account service"} sent an iv that doesn't look like one, so nothing was signed.`));
 
-// The engines the script may talk to and sign for: interkind's testnet, this machine (a local engine),
+// The engines the staging build may be pointed at and sign for: staging, this machine (a local engine),
 // and any the user listed in their signer file. The environment can pick among them and no further, so
-// a project's settings can't point the signer at a server of their own.
+// a project's settings can't point the signer at a server of their own. The production build takes no
+// engine from the environment at all.
 export function allowedUrl(raw, allowed, name) {
   const parse = (value) => {
     try {

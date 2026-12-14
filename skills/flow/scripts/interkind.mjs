@@ -12518,12 +12518,6 @@ var import__ = __toESM(require__(), 1);
 var import_ajv_formats = __toESM(require_dist(), 1);
 var import_canonicalize = __toESM(require_canonicalize(), 1);
 import { createHash } from "node:crypto";
-var TESTNET = {
-  network: "testnet",
-  engine: "https://test-os.dovu.earth",
-  identity: "https://sandbox-sign.interkind.ai/api/ensure-account",
-  mirror: "https://testnet.mirrornode.hedera.com"
-};
 var KINDS = { 1: "data", 19: "branch", 14: "decision" };
 var DECISIONS = ["approved", "modify", "rejected"];
 var VERDICTS = { 3: "approved", 15: "modify", 9: "rejected" };
@@ -12554,24 +12548,12 @@ function webhookUrl(raw) {
 function parsePrivateKey(raw) {
   let hex = raw.replace(/^0x/i, "").toLowerCase();
   if (hex.startsWith(DER_PREFIX)) hex = hex.slice(DER_PREFIX.length);
-  if (!/^[0-9a-f]{64}$/.test(hex)) fail("INTERKIND_AGENT_PRIVATE_KEY must be a secp256k1 private key: 64 hex characters, or Hedera's DER-encoded ECDSA key.");
+  if (!/^[0-9a-f]{64}$/.test(hex)) fail("INTERKIND_AGENT_PRIVATE_KEY must be a secp256k1 private key: 64 hex characters, or a DER-encoded ECDSA key.");
   return `0x${hex}`;
 }
 var dataHash = (data) => createHash("sha256").update((0, import_canonicalize.default)(data)).digest("hex");
 var IV_SHAPE = { engine: /^[0-9a-f]{32,128}$/, identity: /^[0-9a-f]{32}\.[0-9]{10,16}\.[0-9a-f]{64}$/ };
 var checkIv = (iv, kind) => typeof iv === "string" && IV_SHAPE[kind].test(iv) ? iv : fail(`The ${kind === "engine" ? "engine" : "ensure-account service"} sent an iv that doesn't look like one, so nothing was signed.`);
-function allowedUrl(raw, allowed, name) {
-  const parse = (value) => {
-    try {
-      return new URL(value);
-    } catch {
-    }
-  };
-  const url = parse(raw);
-  const local = url && LOOPBACK.includes(url.hostname);
-  const listed = url?.protocol === "https:" && allowed.some((origin) => parse(origin)?.origin === url.origin);
-  return local || listed ? raw : fail(`${name} points at ${raw}, which isn't an engine this script may sign for. The user lists it under "engines" in their signer file to allow it.`);
-}
 function prepare(data, action) {
   if (data === null || typeof data !== "object" || Array.isArray(data)) fail("--data must be a JSON object of field keys to values.");
   const out = {};
@@ -14022,6 +14004,16 @@ function resolveSigner({ env = process.env, config = null, home = homedir() } = 
   return apiKey ? bankrSigner(apiKey) : void 0;
 }
 
+// src/target.production.mjs
+var TARGET = {
+  name: "production",
+  engine: "https://engine.interkind.ai",
+  identity: "https://accounts.interkind.ai/api/ensure-account",
+  network: "mainnet",
+  mirror: "https://mainnet.mirrornode.hedera.com"
+};
+var endpoints = () => ({ engine: TARGET.engine, identity: TARGET.identity, engines: [TARGET.engine] });
+
 // src/interkind.mjs
 var MAX_TRIES = 4;
 var RETRYABLE = [429, 503];
@@ -14039,16 +14031,17 @@ function configure() {
   const home = userHome();
   const configDir = join2(home, ".interkind");
   const config = readSignerConfig(configDir);
-  const allowed = [TESTNET.engine, TESTNET.identity, ...config?.engines ?? []];
+  const { engine: engine2, identity, engines } = endpoints(env, config);
   return {
-    api: `${allowedUrl(env("INTERKIND_ENGINE_URL", TESTNET.engine), allowed, "INTERKIND_ENGINE_URL").replace(/\/+$/, "")}/api/v1`,
-    networkName: TESTNET.network,
-    mirror: TESTNET.mirror,
+    api: `${engine2}/api/v1`,
+    identityUrl: identity,
+    networkName: TARGET.network,
+    mirror: TARGET.mirror,
+    engines,
     home,
     configDir,
     config,
     signer: resolveSigner({ config, home }),
-    identityUrl: allowedUrl(env("INTERKIND_IDENTITY_URL", TESTNET.identity), allowed, "INTERKIND_IDENTITY_URL"),
     stateDir: env("INTERKIND_AGENT_STATE_DIR", configDir)
   };
 }
@@ -14110,11 +14103,11 @@ async function signedPost(url, data, { ivUrl = `${cfg.api}/iv`, kind = "engine" 
     return request(url, { method: "POST", headers, body: { data } });
   });
 }
-async function hederaAccount() {
+async function findOrIssueAccount() {
   const { address, publicKey } = await agentKey();
   const res = await fetch(`${cfg.mirror}/api/v1/accounts/${address}`, { headers: { Accept: "application/json" } });
   if (res.ok) return (await res.json()).account;
-  if (res.status !== 404) throw new ApiError(res.status, `Mirror node lookup failed: ${res.statusText}`);
+  if (res.status !== 404) throw new ApiError(res.status, `Account lookup failed: ${res.statusText}`);
   const { account_id } = await signedPost(cfg.identityUrl, { public_key: publicKey }, { ivUrl: cfg.identityUrl, kind: "identity" });
   await untilMirrorKnows(account_id);
   return account_id;
@@ -14125,7 +14118,7 @@ async function untilMirrorKnows(accountId) {
     if (res.ok) return;
     await new Promise((resolve) => setTimeout(resolve, 2e3));
   }
-  fail(`Account ${accountId} was issued but the ${cfg.networkName} mirror node still doesn't show it after 30 s. Run whoami again shortly.`);
+  fail(`Account ${accountId} was issued but can't be looked up yet, 30 s on. Run whoami again shortly.`);
 }
 var readState = (file) => {
   try {
@@ -14145,7 +14138,7 @@ async function session({ fresh = false } = {}) {
   const { sessionFile } = await agentKey();
   const cached = readState(sessionFile);
   if (cached.token && !fresh) return cached;
-  const account_id = cached.account_id ?? await hederaAccount();
+  const account_id = cached.account_id ?? await findOrIssueAccount();
   let token;
   try {
     ({ token } = await signedPost(`${cfg.api}/users/login`, { account_id }));
@@ -14159,7 +14152,7 @@ async function session({ fresh = false } = {}) {
 }
 async function register(name) {
   const { sessionFile } = await agentKey();
-  const account_id = await hederaAccount();
+  const account_id = await findOrIssueAccount();
   const { token } = await signedPost(`${cfg.api}/users/wallet-register`, { account_id, name });
   writeState(sessionFile, { account_id, token });
 }
@@ -14321,7 +14314,7 @@ var commands = {
     await untilReady(run.id);
     return { run_id: run.id, name: run.name ?? null, workflow_id: workflowId };
   },
-  // Invites keys or Hedera accounts to a run you can see, with the roles they'll hold in it. A user who
+  // Invites keys or accounts to a run you can see, with the roles they'll hold in it. A user who
   // already exists joins the run now; a new key joins when it first registers.
   async invite(runId, values) {
     const public_keys = list(values.key);
@@ -14397,7 +14390,7 @@ var commands = {
       enrolled: Boolean(enrolled),
       public_key: enrolled?.public_key,
       address: enrolled?.address,
-      engines: [TESTNET.engine, ...cfg.config?.engines ?? []],
+      engines: cfg.engines,
       file: join2(cfg.configDir, SIGNER_FILE)
     };
   },

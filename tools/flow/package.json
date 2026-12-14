@@ -8,6 +8,7 @@
   },
   "scripts": {
     "build": "node build.mjs",
+    "build:staging": "node build.mjs staging",
     "test": "node --test"
   },
   "dependencies": {

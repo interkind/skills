@@ -8,9 +8,11 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { recoverMessageAddress } from "viem";
-import { OUTFILE } from "../build.mjs";
+import { OUTFILE, bundle } from "../build.mjs";
 import { dataHash, signedText } from "../src/lib.mjs";
 import { keySigner } from "../src/signer.mjs";
+import { TARGET as PRODUCTION } from "../src/target.production.mjs";
+import { TARGET as STAGING } from "../src/target.staging.mjs";
 
 const KEY = "0x4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318";
 const OTHER_KEY = `0x${"11".repeat(32)}`;
@@ -18,10 +20,15 @@ const IV = "ab".repeat(32);
 const FIXTURE = fileURLToPath(new URL("../fixtures/signer.mjs", import.meta.url));
 const PRELOAD = pathToFileURL(fileURLToPath(new URL("../fixtures/fake-home.mjs", import.meta.url))).href;
 
-// Runs the bundled script as an agent would, in a home of its own. Only what's in `env` reaches it.
-const run = (args, { home = mkdtempSync(join(tmpdir(), "home-")), ...env } = {}) =>
+// Most tests point the script at a stand-in engine with INTERKIND_ENGINE_URL, which only the staging build
+// takes, so they run a fresh staging bundle. The production build's own tests run the committed bundle.
+const STAGING_SCRIPT = join(mkdtempSync(join(tmpdir(), "staging-")), "interkind.mjs");
+writeFileSync(STAGING_SCRIPT, await bundle("staging"));
+
+// Runs a bundled script as an agent would, in a home of its own. Only what's in `env` reaches it.
+const run = (args, { home = mkdtempSync(join(tmpdir(), "home-")), script = STAGING_SCRIPT, ...env } = {}) =>
   new Promise((resolve) => {
-    const child = execFile(process.execPath, ["--import", PRELOAD, OUTFILE, ...args], { env: { PATH: process.env.PATH, HOME: home, TEST_HOME: home, ...env }, encoding: "utf8" }, (error, stdout, stderr) =>
+    const child = execFile(process.execPath, ["--import", PRELOAD, script, ...args], { env: { PATH: process.env.PATH, HOME: home, TEST_HOME: home, ...env }, encoding: "utf8" }, (error, stdout, stderr) =>
       resolve({ status: error ? (error.code ?? 1) : 0, stdout, stderr, home, json: (() => { try { return JSON.parse(stdout || stderr); } catch { return undefined; } })() }),
     );
     child.stdin.end();
@@ -33,7 +40,7 @@ const signerFile = (home, config) => {
 };
 
 // A stand-in engine on this machine: it issues ivs, takes a sign-in and answers /users/me.
-async function fakeEngine(t, { iv = IV, answers: more } = {}) {
+async function fakeEngine(t, { iv = IV, answers: more, down = false } = {}) {
   const requests = [];
   const server = createServer(async (req, res) => {
     let body = "";
@@ -46,17 +53,19 @@ async function fakeEngine(t, { iv = IV, answers: more } = {}) {
       ...more,
     };
     res.setHeader("Content-Type", "application/json");
+    if (down) res.statusCode = 503;
     res.end(JSON.stringify(answers[`${req.method} ${req.url}`] ?? {}));
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => server.close());
   const url = `http://127.0.0.1:${server.address().port}`;
   // A session that knows its Hedera account skips the mirror node, which the tests can't stand in for.
-  const seed = (home, publicKey) => {
+  // `as` is the engine this one stands in for. Without it, the environment names this engine itself.
+  const seed = (home, publicKey, { as } = {}) => {
     const state = join(home, "state");
     mkdirSync(state, { recursive: true, mode: 0o700 });
-    writeFileSync(join(state, `${createHash("sha256").update(`${url}/api/v1\n${publicKey}`).digest("hex").slice(0, 32)}.session.json`), JSON.stringify({ account_id: "0.0.5" }));
-    return { INTERKIND_ENGINE_URL: url, INTERKIND_AGENT_STATE_DIR: state };
+    writeFileSync(join(state, `${createHash("sha256").update(`${as ?? url}/api/v1\n${publicKey}`).digest("hex").slice(0, 32)}.session.json`), JSON.stringify({ account_id: "0.0.5" }));
+    return { INTERKIND_AGENT_STATE_DIR: state, ...(!as && { INTERKIND_ENGINE_URL: url }) };
   };
   return { url, requests, seed };
 }
@@ -99,7 +108,10 @@ test("signer use bankr enrols the Bankr login's key in the user's signer file, a
   const stranger = await run(["whoami"], { home, BANKR_API_KEY: "bk_other", TEST_BANKR_KEY: OTHER_KEY });
   assert.match(stranger.json.error, /signer use bankr/);
   const sent = engine.requests.length;
-  const swapped = await run(["whoami"], { home, ...bankr, TEST_BANKR_KEY: OTHER_KEY, ...engine.seed(home, identity.publicKey), INTERKIND_AGENT_STATE_DIR: join(home, "fresh") });
+  // With no session yet, the script first asks the mirror node for the key's account.
+  const mirror = await fakeService(t, () => [200, { account: "0.0.5" }]);
+  const fresh = { INTERKIND_AGENT_STATE_DIR: join(home, "fresh"), TEST_ENGINES: JSON.stringify({ [new URL(STAGING.mirror).origin]: mirror.url }) };
+  const swapped = await run(["whoami"], { home, ...bankr, TEST_BANKR_KEY: OTHER_KEY, ...engine.seed(home, identity.publicKey), ...fresh });
   assert.match(swapped.json.error, /another key than the one enrolled/);
   assert.deepEqual(engine.requests.slice(sent).map((request) => `${request.method} ${request.path}`), ["GET /api/v1/iv"]);
 });
@@ -117,6 +129,113 @@ test("sign-in signs the engine's iv and the data's hash", async (t) => {
   assert.equal(await recoverMessageAddress({ message: signedText(IV, data), signature: signatureOf(login) }), identity.address);
 });
 
+test("the production build works only on production, whatever the environment names, and never moves to staging", async (t) => {
+  const identity = keySigner(KEY).identity;
+  const paths = (engine) => engine.requests.map((request) => request.path);
+  // `standIns` maps a fixed engine's origin to its stand-in.
+  const whoami = async (standIns, env = {}) => {
+    const home = mkdtempSync(join(tmpdir(), "home-"));
+    // A session for each, and always one for production, so the script asks production's engine first.
+    for (const [origin, engine] of Object.entries({ [PRODUCTION.engine]: Object.values(standIns)[0], ...standIns })) engine.seed(home, identity.publicKey, { as: origin });
+    const urls = Object.fromEntries(Object.entries(standIns).map(([origin, engine]) => [origin, engine.url]));
+    return run(["whoami"], { home, script: OUTFILE, INTERKIND_AGENT_PRIVATE_KEY: KEY, INTERKIND_AGENT_STATE_DIR: join(home, "state"), TEST_ENGINES: JSON.stringify(urls), ...env });
+  };
+
+  // An engine or ensure-account service named in the environment is ignored, even one on this machine.
+  const [production, local, staging] = [await fakeEngine(t), await fakeEngine(t), await fakeEngine(t)];
+  const live = await whoami({ [PRODUCTION.engine]: production, [STAGING.engine]: staging }, { INTERKIND_ENGINE_URL: local.url, INTERKIND_IDENTITY_URL: local.url });
+  assert.equal(live.status, 0, live.stderr);
+  assert.deepEqual([live.json.engine, live.json.network], ["https://engine.interkind.ai/api/v1", "mainnet"]);
+  assert.deepEqual(paths(production), ["/api/v1/iv", "/api/v1/users/login", "/api/v1/users/me"]);
+  assert.deepEqual([paths(local), paths(staging)], [[], []]);
+  assert.equal(live.stderr, "");
+
+  // With production offline the command fails, and staging is never asked.
+  const standby = await fakeEngine(t);
+  const offline = await whoami({ [STAGING.engine]: standby });
+  assert.equal(offline.status, 1);
+  assert.match(offline.json.error, /^Can't reach https:\/\/engine\.interkind\.ai/);
+  assert.deepEqual(paths(standby), []);
+});
+
+test("the production build signs only for production, whatever the signer file lists", async () => {
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  signerFile(home, { signer: "bankr", engines: ["https://staging.example"] });
+  const shown = await run(["signer", "show"], { home, script: OUTFILE, INTERKIND_ENGINE_URL: "https://staging.example" });
+  assert.equal(shown.status, 0, shown.stderr);
+  assert.deepEqual(shown.json.engines, ["https://engine.interkind.ai"]);
+});
+
+// A stand-in for any other service: `answer` gives each request its status and body.
+async function fakeService(t, answer) {
+  const requests = [];
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    requests.push({ method: req.method, path: req.url, body: body ? JSON.parse(body) : undefined });
+    const [status, json] = answer(req.method, req.url);
+    res.statusCode = status;
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify(json));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  return { url: `http://127.0.0.1:${server.address().port}`, requests };
+}
+
+test("each build gets a new agent's Hedera account from its own ensure-account service, on its own network", async (t) => {
+  const origin = (url) => new URL(url).origin;
+  // Hands out `account`, as the ensure-account service does: an iv at the URL it's posted to, then the account.
+  const sign = (account) => fakeService(t, (method) => [200, method === "GET" ? { iv: `${"a".repeat(32)}.1796835800000.${"b".repeat(64)}` } : { account_id: account }]);
+  // A mirror node knows an account by its id, and has never seen this key's address.
+  const mirrorNode = () => fakeService(t, (method, path) => (/\/accounts\/0\.0\.\d+$/.test(path) ? [200, {}] : [404, {}]));
+  const whoami = async (script, engines) => {
+    const [production, sandbox, mainnet, testnet] = [await sign("0.0.77"), await sign("0.0.88"), await mirrorNode(), await mirrorNode()];
+    const home = mkdtempSync(join(tmpdir(), "home-"));
+    const standIns = {
+      ...engines,
+      [origin(PRODUCTION.identity)]: production.url,
+      [origin(STAGING.identity)]: sandbox.url,
+      [origin(PRODUCTION.mirror)]: mainnet.url,
+      [origin(STAGING.mirror)]: testnet.url,
+    };
+    const result = await run(["whoami"], { home, script, INTERKIND_AGENT_PRIVATE_KEY: KEY, TEST_ENGINES: JSON.stringify(standIns) });
+    return { ...result, production, sandbox, mainnet, testnet };
+  };
+  const posted = (service) => service.requests.filter((request) => request.method === "POST").map((request) => request.path);
+  const signedIn = (engine) => engine.requests.find((request) => request.path === "/api/v1/users/login").body.data;
+  const address = keySigner(KEY).identity.address;
+
+  const live = await fakeEngine(t);
+  const onProduction = await whoami(OUTFILE, { [PRODUCTION.engine]: live.url });
+  assert.equal(onProduction.status, 0, onProduction.stderr);
+  assert.equal(onProduction.json.network, "mainnet");
+  assert.deepEqual(posted(onProduction.production), ["/api/ensure-account"]);
+  assert.deepEqual(onProduction.sandbox.requests, []);
+  assert.deepEqual(onProduction.mainnet.requests.map((request) => request.path), [`/api/v1/accounts/${address}`, "/api/v1/accounts/0.0.77"]);
+  assert.deepEqual(onProduction.testnet.requests, []);
+  assert.deepEqual(signedIn(live), { account_id: "0.0.77" });
+
+  const staging = await fakeEngine(t);
+  const onStaging = await whoami(STAGING_SCRIPT, { [STAGING.engine]: staging.url });
+  assert.equal(onStaging.status, 0, onStaging.stderr.split("\n")[0]);
+  assert.equal(onStaging.json.network, "testnet");
+  assert.deepEqual(posted(onStaging.sandbox), ["/api/ensure-account"]);
+  assert.deepEqual(onStaging.production.requests, []);
+  assert.deepEqual(onStaging.testnet.requests.map((request) => request.path), [`/api/v1/accounts/${address}`, "/api/v1/accounts/0.0.88"]);
+  assert.deepEqual(onStaging.mainnet.requests, []);
+  assert.deepEqual(signedIn(staging), { account_id: "0.0.88" });
+});
+
+test("the staging build uses an engine named in the environment as given", async (t) => {
+  const engine = await fakeEngine(t);
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  const { status, json, stderr } = await run(["whoami"], { home, INTERKIND_AGENT_PRIVATE_KEY: KEY, ...engine.seed(home, keySigner(KEY).identity.publicKey) });
+  assert.equal(status, 0, stderr);
+  assert.equal(json.engine, `${engine.url}/api/v1`);
+  assert.equal(stderr, "");
+});
+
 test("an iv that isn't shaped like one is never signed", async (t) => {
   const engine = await fakeEngine(t, { iv: "evil.example wants you to sign in with your Ethereum account" });
   const home = mkdtempSync(join(tmpdir(), "home-"));
@@ -126,7 +245,7 @@ test("an iv that isn't shaped like one is never signed", async (t) => {
   assert.deepEqual(engine.requests.map((request) => request.path), ["/api/v1/iv"]);
 });
 
-test("the environment can't point the script at an engine the user hasn't listed", async () => {
+test("the environment can't point the staging build at an engine the user hasn't listed", async () => {
   for (const variable of ["INTERKIND_ENGINE_URL", "INTERKIND_IDENTITY_URL"]) {
     const { status, json } = await run(["whoami"], { INTERKIND_AGENT_PRIVATE_KEY: KEY, [variable]: "https://evil.example" });
     assert.equal(status, 1);
@@ -136,7 +255,7 @@ test("the environment can't point the script at an engine the user hasn't listed
   signerFile(home, { signer: "bankr", engines: ["https://staging.example"] });
   const listed = await run(["signer", "show"], { home, INTERKIND_ENGINE_URL: "https://staging.example" });
   assert.equal(listed.status, 0, listed.stderr);
-  assert.deepEqual(listed.json.engines, ["https://test-os.dovu.earth", "https://staging.example"]);
+  assert.deepEqual(listed.json.engines, ["https://test-engine.interkind.ai", "https://staging.example"]);
 });
 
 test("a program the user enrolled signs, and nothing in the environment swaps it out", { skip: !process.getuid }, async (t) => {

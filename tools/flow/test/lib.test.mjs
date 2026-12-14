@@ -126,13 +126,13 @@ test("checkIv knows the engine's iv and the ensure-account service's", () => {
   assert.throws(() => checkIv(IV, "identity"), /ensure-account service sent an iv/);
 });
 
-test("allowedUrl takes the testnet, this machine and engines the user listed, and nothing else", () => {
-  const allowed = ["https://test-os.dovu.earth", "https://sandbox-sign.interkind.ai/api/ensure-account"];
-  assert.equal(allowedUrl("https://test-os.dovu.earth", allowed, "X"), "https://test-os.dovu.earth");
-  assert.equal(allowedUrl("https://sandbox-sign.interkind.ai/api/ensure-account", allowed, "X"), "https://sandbox-sign.interkind.ai/api/ensure-account");
+test("allowedUrl takes the origins it's given, and this machine, and nothing else", () => {
+  const allowed = ["https://test-engine.interkind.ai", "https://sandbox-accounts.interkind.ai/api/ensure-account"];
+  assert.equal(allowedUrl("https://test-engine.interkind.ai", allowed, "X"), "https://test-engine.interkind.ai");
+  assert.equal(allowedUrl("https://sandbox-accounts.interkind.ai/api/ensure-account", allowed, "X"), "https://sandbox-accounts.interkind.ai/api/ensure-account");
   assert.equal(allowedUrl("http://localhost:8000", allowed, "X"), "http://localhost:8000");
   assert.equal(allowedUrl("https://staging.example", [...allowed, "not a url", 7, "https://staging.example"], "X"), "https://staging.example");
-  for (const bad of ["https://evil.example", "http://test-os.dovu.earth", "https://test-os.dovu.earth.evil.example", "https://localhost.evil.example", "not a url"]) {
+  for (const bad of ["https://evil.example", "https://engine.interkind.ai", "http://test-engine.interkind.ai", "https://test-engine.interkind.ai.evil.example", "https://localhost.evil.example", "not a url"]) {
     assert.throws(() => allowedUrl(bad, allowed, "INTERKIND_ENGINE_URL"), /INTERKIND_ENGINE_URL points at .* isn't an engine/, bad);
   }
 });

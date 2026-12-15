@@ -166,10 +166,20 @@ test("the production build works only on production, whatever the environment na
   assert.deepEqual(paths(standby), []);
 });
 
-test("the production build takes no key from the environment", async () => {
+test("the production build takes no key from the environment unless the signer file says to", async () => {
   const { status, json } = await run(["whoami"], { script: OUTFILE, INTERKIND_AGENT_PRIVATE_KEY: KEY });
   assert.equal(status, 1);
   assert.match(json.error, /No signer is set up/);
+
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  signerFile(home, { signer: "environment" });
+  const shown = await run(["signer", "show"], { home, script: OUTFILE, INTERKIND_AGENT_PRIVATE_KEY: KEY });
+  assert.equal(shown.status, 0, shown.stderr);
+  assert.deepEqual({ signer: shown.json.signer, enrolled: shown.json.enrolled, public_key: shown.json.public_key }, { signer: "key", enrolled: true, public_key: keySigner(KEY).identity.publicKey });
+
+  const keyless = await run(["whoami"], { home, script: OUTFILE, BANKR_API_KEY: "bk_test" });
+  assert.equal(keyless.status, 1);
+  assert.match(keyless.json.error, /says to sign with INTERKIND_AGENT_PRIVATE_KEY, which isn't set/);
 });
 
 test("the production build signs only for production, whatever the signer file lists", async () => {

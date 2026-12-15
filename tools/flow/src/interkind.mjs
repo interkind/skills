@@ -68,10 +68,11 @@ function configure() {
 
 const SETUP = "REFERENCE.md's Setup section says what to do.";
 
-// The agent's address and public key, and the files its state lives in. A maintainer's raw key (staging only) knows
-// its own. Any other signer signs nothing until the user has enrolled it, which is what puts its key in
+// The agent's address and public key, and the files its state lives in. A raw key (a maintainer's on
+// staging, or one the signer file sends to the environment for) knows its own. Any other signer signs nothing until the user has enrolled it, which is what puts its key in
 // the signer file: a Bankr login found on the machine may be the user's own, so it waits for their go-ahead.
 function agentKey() {
+  if (!cfg.signer && cfg.config?.signer === "environment") fail(`The signer file says to sign with INTERKIND_AGENT_PRIVATE_KEY, which isn't set.`);
   if (!cfg.signer) fail(`${cfg.config ? "The signer file names Bankr, but no Bankr login was found" : "No signer is set up, and no Bankr login was found"}: BANKR_API_KEY isn't set and the Bankr CLI isn't logged in. ${SETUP}`);
   const enrolled = cfg.config?.keys?.[cfg.signer.id];
   const identity = cfg.signer.identity ?? (enrolled && { address: enrolled.address, publicKey: enrolled.public_key });

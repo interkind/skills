@@ -232,6 +232,16 @@ test("resolveSigner goes by the signer file, and without one by staging's mainta
   assert.equal(resolveSigner({ env: { ...none, INTERKIND_AGENT_PRIVATE_KEY: KEY }, config: { signer: "bankr" }, home, maintainer }), undefined);
 });
 
+test("a signer file that says environment signs with the key in the environment, in any build, and with nothing else", () => {
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  const config = { signer: "environment" };
+  for (const maintainer of [productionMaintainer, stagingMaintainer]) {
+    assert.deepEqual(resolveSigner({ env: { INTERKIND_AGENT_PRIVATE_KEY: KEY, BANKR_API_KEY: "bk_env" }, config, home, maintainer }).identity, keySigner(KEY).identity);
+    // No key, no signer: it never falls back to a Bankr login.
+    assert.equal(resolveSigner({ env: { BANKR_API_KEY: "bk_env" }, config, home, maintainer }), undefined);
+  }
+});
+
 test("the signer file is read only when it and its folder are the user's alone", { skip: !process.getuid }, () => {
   const dir = join(mkdtempSync(join(tmpdir(), "home-")), ".interkind");
   assert.equal(readSignerConfig(dir), null);

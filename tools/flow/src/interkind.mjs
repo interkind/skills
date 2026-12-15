@@ -20,7 +20,7 @@ import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
-import { ApiError, DECISIONS, describe, fail, kindOf, lineOf, outcomeOf, prepare, runName, validate, waitFor, waitingOf, webhookUrl, workflowOf } from "./lib.mjs";
+import { ApiError, DECISIONS, describe, fail, kindOf, lineOf, outcomeOf, prepare, runName, validate, waitFor, waitingOf, watchLink, webhookUrl, workflowOf } from "./lib.mjs";
 import { SIGNER_FILE, bankrApiKey, bankrSigner, enrol, enrolCommand, proofHeaders, readSignerConfig, resolveSigner, writeSignerConfig } from "./signer.mjs";
 import { TARGET, endpoints, maintainerSigner } from "./target.mjs";
 
@@ -374,6 +374,7 @@ const commands = {
       action,
       data,
       run_id: instance?.workflow_instance_id,
+      watch_link: instance?.workflow_instance_id && watchLink(instance.workflow_instance_id),
       item_id: instance?.id && instance.id !== id ? instance.id : undefined,
       next_step_id: result?.next_block_instance?.id ?? null,
     };
@@ -403,7 +404,7 @@ const commands = {
       run = await publish();
     }
     await untilReady(run.id);
-    return { run_id: run.id, name: run.name ?? null, workflow_id: workflowId };
+    return { run_id: run.id, watch_link: watchLink(run.id), name: run.name ?? null, workflow_id: workflowId };
   },
 
   // Invites keys or accounts to a run you can see, with the roles they'll hold in it. A user who

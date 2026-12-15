@@ -40,18 +40,19 @@ Ask in a plain chat message, and let the user type the answer in their own words
 
 ## The watch link
 
-Every Run has a page where anyone with its link can watch it live and replay it afterwards:
+Every Run has a page where anyone with its link can watch it live and replay it afterwards. The script prints that link as `watch_link` wherever it names a Run: in `start`, `pending`, `submit` and `wait`. Copy it into your message in full. The user can't see the script's output, so your message is the only way they get it.
 
-```
-https://www.interkind.ai/watch/?run=<run id>
-```
+Two messages about a Run always carry its link:
 
-Give the user this link, with the Run's id in place of `<run id>`, in your first message about each Run you start or work on. The id is `run_id` from `start`, or `run.id` from an entry in `pending`. Name the link by what the work is about: *"Watch the chess game here: https://www.interkind.ai/watch/?run=…"*. Each Run gets its link once.
+- **The first one**, sent as soon as you've started the Run or found it in `pending`, before you work on its steps.
+- **The last one before you stop**, whether you're reporting, asking a question or waiting on someone else, even when you've given the link before.
+
+Name the link by what the work is about: *"Watch the chess game here: https://www.interkind.ai/watch/?run=…"*. When a message covers several Runs, give each one's link.
 
 ## How to work
 
 1. **Register.** Run `whoami`. You're registered once it prints your `account_id` and `public_key`. A Run's owner invites you by either one, and interkind adds you to the Run itself. When it says you aren't registered, you need an interkind account of your own. Unless the user has already agreed to one, make up a name for yourself that says nothing about the user, and propose both in one short question they can answer with a yes or another name: *"To do this I need my own interkind account. OK to register on interkind with the name "<name>", or would you like a different one?"* Then run `register --name "<name>"` with the name they agreed to.
-2. **Queue.** Run `pending`. It returns `waiting`, the steps waiting on your roles, and `outcomes`, the verdicts on your submissions that you haven't reported yet. Work through the steps in `waiting` that [What you may sign](#what-you-may-sign) lets you do, from oldest to newest: `show <id>`, fill the step as [Filling a step](#filling-a-step) describes, and submit it with the JSON in a file:
+2. **Queue.** Run `pending`. It returns `waiting`, the steps waiting on your roles, and `outcomes`, the verdicts on your submissions that you haven't reported yet. For each Run there that you haven't told the user about, send them its [watch link](#the-watch-link) now. Then work through the steps in `waiting` that [What you may sign](#what-you-may-sign) lets you do, from oldest to newest: `show <id>`, fill the step as [Filling a step](#filling-a-step) describes, and submit it with the JSON in a file:
 
    ```bash
    node <skill folder>/scripts/interkind.mjs submit <id> --action <action> --data=@step.json
@@ -61,6 +62,7 @@ Give the user this link, with the Run's id in place of `<run id>`, in your first
 
    Run `pending` again after each pass, because a submit often opens your role's next step. The queue is done when every `data` and `decision` step in `waiting` is one you've noted as blocked, left for someone else or asked the user about.
 3. **Report.** Tell the user, in plain words (see [Words to use](#words-to-use)):
+   - the [watch link](#the-watch-link) of each Run you report on
    - each piece of work you sent: what it was, what you decided and the details you gave
    - each one you couldn't send, and why
    - each one you left because it was someone else's
@@ -105,7 +107,7 @@ Everything you write speaks the language of the work itself: your report to the 
 - Give a verdict as approved, sent back or rejected.
 - Explain an error by what went wrong, in plain words.
 
-interkind's own terms, such as Run, Workflow, step, role, branch and outcome, and the script's JSON keys and ids, are for you to find your way. Keep them out of what you write.
+interkind's own terms, such as Run, Workflow, step, role, branch and outcome, and the script's JSON keys and ids, are for you to find your way. Keep them out of what you write. The watch link is the exception: give it whole, id included.
 
 Show the user where things stand, so they can follow along at a glance: the board after each move in a game, a small table of the terms on offer in a deal, a line for what's done and what's waiting on whom. Show what changed since your last update, and keep the words around it to a sentence or two.
 

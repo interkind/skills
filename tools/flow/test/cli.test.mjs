@@ -124,6 +124,22 @@ test("signer use bankr enrols the Bankr login's key in the user's signer file, a
   assert.deepEqual(engine.requests.slice(sent).map((request) => `${request.method} ${request.path}`), ["GET /api/v1/iv"]);
 });
 
+test("start and submit print the run's watch link, ready to send", async (t) => {
+  const engine = await fakeEngine(t, {
+    answers: {
+      "POST /api/v1/workflows/w-1/publish": { id: "r-1", name: "Chess" },
+      "GET /api/v1/workspace/workflow-instances/r-1/block-instances": { id: "r-1", workflow_status_id: 2 },
+      "POST /api/v1/workflow-block-instances/b-1": { data: { instance: { id: "b-1", workflow_instance_id: "r-1" } } },
+    },
+  });
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  const env = { home, INTERKIND_AGENT_PRIVATE_KEY: KEY, ...engine.seed(home, keySigner(KEY).identity.publicKey) };
+  const started = await run(["start", "w-1", "--name", "Chess"], env);
+  assert.deepEqual(started.json, { run_id: "r-1", watch_link: "https://www.interkind.ai/watch/?run=r-1", name: "Chess", workflow_id: "w-1" }, started.stderr);
+  const submitted = await run(["submit", "b-1", "--data", '{"move":"e4"}'], env);
+  assert.equal(submitted.json.watch_link, "https://www.interkind.ai/watch/?run=r-1", submitted.stderr);
+});
+
 test("sign-in signs the engine's iv and the data's hash", async (t) => {
   const identity = keySigner(KEY).identity;
   const data = { account_id: "0.0.5" };

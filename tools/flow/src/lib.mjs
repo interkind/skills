@@ -175,17 +175,21 @@ export function waitingOf(row) {
     kind,
     step: row.workflow_block?.name ?? row.form_definition?.title,
     description: kind === "branch" ? undefined : (row.form_definition?.description ?? undefined),
-    run: { id: row.workflow_instance_id, name: runName(row.workflow_instance), workflow: row.workflow_instance?.workflow?.name },
+    run: { id: row.workflow_instance_id, name: runName(row.workflow_instance), workflow: row.workflow_instance?.workflow?.name, watch_link: watchLink(row.workflow_instance_id) },
     waiting_since: row.created_at,
   };
 }
+
+// The page where anyone with the link can watch a run live and replay it. Every command that names a run
+// prints it ready to send, so an agent never has to put one together.
+export const watchLink = (runId) => `https://www.interkind.ai/watch/?run=${encodeURIComponent(runId)}`;
 
 const blockName = (block) => block?.name ?? block?.key;
 
 // One verdict from GET /me/verdicts, named in the Run's words. `runs` maps a run id to its name.
 export const outcomeOf = (verdict, runs) => ({
   id: verdict.decision?.workflow_block_instance_id,
-  run: { id: verdict.workflow_instance_id, name: runs.get(verdict.workflow_instance_id) },
+  run: { id: verdict.workflow_instance_id, name: runs.get(verdict.workflow_instance_id), watch_link: watchLink(verdict.workflow_instance_id) },
   step: blockName(verdict.decision?.workflow_block),
   decision: verdict.verdict,
   message: verdict.message ?? undefined,
@@ -217,15 +221,15 @@ export async function waitFor({ runId, seen = [], timeout = 100_000, every = 100
   for (;;) {
     try {
       const waiting = (await look()).filter((step) => step.run.id === runId && !seen.includes(String(step.id)));
-      if (waiting.length) return { result: "waiting", run_id: runId, waiting };
+      if (waiting.length) return { result: "waiting", run_id: runId, watch_link: watchLink(runId), waiting };
       if (now() - askedAt >= 15_000) {
         askedAt = now();
-        if (await finished(runId)) return { result: "finished", run_id: runId };
+        if (await finished(runId)) return { result: "finished", run_id: runId, watch_link: watchLink(runId) };
       }
     } catch (error) {
       if (!transient(error)) throw error;
     }
-    if (now() >= until) return { result: "not yet", run_id: runId };
+    if (now() >= until) return { result: "not yet", run_id: runId, watch_link: watchLink(runId) };
     await sleep(every);
   }
 }

@@ -411,7 +411,7 @@ test("waitingOf and outcomeOf speak of steps and Runs by name", () => {
     workflow_instance: { name: "Lumen Labs GPU RFQ", workflow: { name: "GPU capacity procurement" } },
     created_at: "t",
   });
-  assert.deepEqual(waiting, { id: 11, kind: "decision", step: "Buyer review", description: undefined, run: { id: 3, name: "Lumen Labs GPU RFQ", workflow: "GPU capacity procurement" }, waiting_since: "t" });
+  assert.deepEqual(waiting, { id: 11, kind: "decision", step: "Buyer review", description: undefined, run: { id: 3, name: "Lumen Labs GPU RFQ", workflow: "GPU capacity procurement", watch_link: "https://www.interkind.ai/watch/?run=3" }, waiting_since: "t" });
   const outcome = outcomeOf(
     {
       workflow_instance_id: 3,
@@ -426,7 +426,7 @@ test("waitingOf and outcomeOf speak of steps and Runs by name", () => {
   );
   assert.deepEqual(outcome, {
     id: 12,
-    run: { id: 3, name: "Lumen Labs GPU RFQ" },
+    run: { id: 3, name: "Lumen Labs GPU RFQ", watch_link: "https://www.interkind.ai/watch/?run=3" },
     step: "Buyer review",
     decision: "modify",
     message: "Lower",
@@ -478,13 +478,13 @@ const step = (id, run = "r-1") => ({ id, step: "Move", run: { id: run } });
 test("waitFor answers with the steps in the run it hasn't seen", async () => {
   const looks = [[step("a"), step("x", "r-2")], [step("a"), step("b")]];
   const result = await waitFor({ runId: "r-1", seen: ["a"], look: async () => looks.shift() ?? [], finished: async () => false, ...clock() });
-  assert.deepEqual(result, { result: "waiting", run_id: "r-1", waiting: [step("b")] });
+  assert.deepEqual(result, { result: "waiting", run_id: "r-1", watch_link: "https://www.interkind.ai/watch/?run=r-1", waiting: [step("b")] });
 });
 
 test("waitFor answers finished, asking the public record at most every 15 s", async () => {
   let asked = 0;
   const result = await waitFor({ runId: "r-1", look: async () => [], finished: async () => ++asked === 3, ...clock() });
-  assert.deepEqual(result, { result: "finished", run_id: "r-1" });
+  assert.deepEqual(result, { result: "finished", run_id: "r-1", watch_link: "https://www.interkind.ai/watch/?run=r-1" });
   assert.equal(asked, 3);
 });
 
@@ -496,7 +496,7 @@ test("waitFor gives up after the timeout, and looks again after a busy engine", 
     return [];
   };
   const result = await waitFor({ runId: "r-1", timeout: 5000, look, finished: async () => false, ...clock() });
-  assert.deepEqual(result, { result: "not yet", run_id: "r-1" });
+  assert.deepEqual(result, { result: "not yet", run_id: "r-1", watch_link: "https://www.interkind.ai/watch/?run=r-1" });
   assert.equal(looks, 6);
 });
 

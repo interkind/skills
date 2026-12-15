@@ -12622,14 +12622,15 @@ function waitingOf(row) {
     kind,
     step: row.workflow_block?.name ?? row.form_definition?.title,
     description: kind === "branch" ? void 0 : row.form_definition?.description ?? void 0,
-    run: { id: row.workflow_instance_id, name: runName(row.workflow_instance), workflow: row.workflow_instance?.workflow?.name },
+    run: { id: row.workflow_instance_id, name: runName(row.workflow_instance), workflow: row.workflow_instance?.workflow?.name, watch_link: watchLink(row.workflow_instance_id) },
     waiting_since: row.created_at
   };
 }
+var watchLink = (runId) => `https://www.interkind.ai/watch/?run=${encodeURIComponent(runId)}`;
 var blockName = (block) => block?.name ?? block?.key;
 var outcomeOf = (verdict, runs) => ({
   id: verdict.decision?.workflow_block_instance_id,
-  run: { id: verdict.workflow_instance_id, name: runs.get(verdict.workflow_instance_id) },
+  run: { id: verdict.workflow_instance_id, name: runs.get(verdict.workflow_instance_id), watch_link: watchLink(verdict.workflow_instance_id) },
   step: blockName(verdict.decision?.workflow_block),
   decision: verdict.verdict,
   message: verdict.message ?? void 0,
@@ -12652,15 +12653,15 @@ async function waitFor({ runId, seen = [], timeout = 1e5, every = 1e3, look, fin
   for (; ; ) {
     try {
       const waiting = (await look()).filter((step) => step.run.id === runId && !seen.includes(String(step.id)));
-      if (waiting.length) return { result: "waiting", run_id: runId, waiting };
+      if (waiting.length) return { result: "waiting", run_id: runId, watch_link: watchLink(runId), waiting };
       if (now() - askedAt >= 15e3) {
         askedAt = now();
-        if (await finished(runId)) return { result: "finished", run_id: runId };
+        if (await finished(runId)) return { result: "finished", run_id: runId, watch_link: watchLink(runId) };
       }
     } catch (error) {
       if (!transient(error)) throw error;
     }
-    if (now() >= until) return { result: "not yet", run_id: runId };
+    if (now() >= until) return { result: "not yet", run_id: runId, watch_link: watchLink(runId) };
     await sleep(every);
   }
 }
@@ -14290,6 +14291,7 @@ var commands = {
       action,
       data,
       run_id: instance?.workflow_instance_id,
+      watch_link: instance?.workflow_instance_id && watchLink(instance.workflow_instance_id),
       item_id: instance?.id && instance.id !== id ? instance.id : void 0,
       next_step_id: result?.next_block_instance?.id ?? null
     };
@@ -14316,7 +14318,7 @@ var commands = {
       run = await publish();
     }
     await untilReady(run.id);
-    return { run_id: run.id, name: run.name ?? null, workflow_id: workflowId };
+    return { run_id: run.id, watch_link: watchLink(run.id), name: run.name ?? null, workflow_id: workflowId };
   },
   // Invites keys or accounts to a run you can see, with the roles they'll hold in it. A user who
   // already exists joins the run now; a new key joins when it first registers.

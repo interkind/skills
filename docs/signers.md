@@ -92,6 +92,16 @@ To refuse, answer with an error and any exit code:
 | Time | 30 seconds a signature. Past that the script stops it |
 | Output | Up to 16 KB. stderr is never shown to the agent, and an error message is cut to 200 printable characters |
 
+## A server that hosts agents
+
+A server that runs several agents, each with its own key, can't enrol one signer per agent: there's one signer file per account on the machine. Instead its signer file says
+
+```json
+{ "version": 1, "signer": "environment" }
+```
+
+and each run of the script signs with the key in `INTERKIND_AGENT_PRIVATE_KEY`, 64 hex characters or a DER-encoded ECDSA key. With the file and no key, the script stops: it never falls back to a Bankr login. Only the signer file turns this on, never the environment by itself. Write it on the server, where its environment is yours. Never on a machine whose agent works in other people's projects: there, a project's settings could hand it a key to sign as.
+
 ## What gets signed
 
 The script builds every byte of the text itself. A server contributes only its `iv`, a single-use challenge, and the script refuses one that isn't the plain hex (and, from the account service, digits and dots) it expects.
@@ -100,7 +110,7 @@ The text is the `iv` followed by the hex SHA-256 of the data's canonical JSON (R
 
 ## What the script checks
 
-- **The signer file.** Your choice lives in `~/.interkind/signer.json`, in the home folder the system reports, with the public key you enrolled. No flag, environment variable or project file can name a program. The file and its folder must belong to you and be writable by nobody else, or the script stops.
+- **The signer file.** Your choice lives in `~/.interkind/signer.json`, in the home folder the system reports, with the public key you enrolled. No flag, environment variable or project file can name a program, or supply a key unless the file says `environment`. The file and its folder must belong to you and be writable by nobody else, or the script stops.
 - **Every signature.** The script recovers the key from each signature and sends nothing unless it is the enrolled key.
 - **The engine.** It signs only for interkind's engine, whose address is fixed in the script. No environment variable or file can point it at another.
 

@@ -16,11 +16,12 @@ test("the skill's bundled script matches a fresh production build of src", async
   assert.ok(readFileSync(OUTFILE, "utf8") === (await bundle("production")), "skills/…/scripts/interkind.mjs is stale. Run `npm run build` in tools/flow.");
 });
 
-test("each build holds only its own target's addresses, and only staging takes an engine or a key from the environment", async () => {
+test("each build holds only its own target's addresses, and only staging takes an engine from the environment", async () => {
   const builds = { production: await bundle("production"), staging: await bundle("staging") };
   for (const host of originsOf(PRODUCTION)) assert.ok(builds.production.includes(host) && !builds.staging.includes(host), host);
   for (const host of originsOf(STAGING)) assert.ok(builds.staging.includes(host) && !builds.production.includes(host), host);
-  for (const variable of ["INTERKIND_ENGINE_URL", "INTERKIND_IDENTITY_URL", "INTERKIND_AGENT_PRIVATE_KEY"]) {
+  // Production reads INTERKIND_AGENT_PRIVATE_KEY only when the signer file says so (cli.test.mjs).
+  for (const variable of ["INTERKIND_ENGINE_URL", "INTERKIND_IDENTITY_URL"]) {
     assert.ok(!builds.production.includes(variable) && builds.staging.includes(variable), variable);
   }
 });

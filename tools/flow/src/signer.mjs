@@ -40,8 +40,9 @@ export function bankrSigner(apiKey) {
   };
 }
 
-// A raw secp256k1 key, for maintainers: tests and local engines. Its public key is known up front. Only
-// the staging build reaches it, through its target's maintainerSigner.
+// A raw secp256k1 key. Its public key is known up front. The staging build takes one from the environment
+// for maintainers (tests and local engines), through its target's maintainerSigner. Any build takes one
+// when the signer file says "environment", for a server that hosts agents, each with its own key.
 export function keySigner(raw) {
   const account = privateKeyToAccount(parsePrivateKey(raw));
   return {
@@ -138,7 +139,7 @@ export function readSignerConfig(dir) {
   }
   const { signer, command } = config ?? {};
   const validCommand = Array.isArray(command) && command.length > 0 && command.every((part) => typeof part === "string");
-  if (!["bankr", "command"].includes(signer) || (signer === "command" && !validCommand)) fail(`The signer file ${file} names no signer this script knows.`);
+  if (!["bankr", "command", "environment"].includes(signer) || (signer === "command" && !validCommand)) fail(`The signer file ${file} names no signer this script knows.`);
   return config;
 }
 
@@ -291,9 +292,15 @@ export function bankrApiKey({ env = process.env, home = homedir() } = {}) {
 // The signer file decides when there is one. Without it: the build's maintainer signer, which only
 // staging has (INTERKIND_AGENT_PRIVATE_KEY), else a Bankr login, which signs nothing until the user enrols
 // it, else none. The environment can choose between these and carry their credentials. It can never name
-// a program, and in production it can never supply a key.
+// a program, and in production it supplies a key only when the signer file says "environment": the
+// signer file belongs to the machine's account, which a project's settings can't write, so a project can
+// never turn this on by itself.
 export function resolveSigner({ env = process.env, config = null, home = homedir(), maintainer = () => undefined } = {}) {
   if (config?.signer === "command") return commandSigner(config, { home });
+  if (config?.signer === "environment") {
+    const raw = env.INTERKIND_AGENT_PRIVATE_KEY?.trim();
+    return raw ? keySigner(raw) : undefined;
+  }
   const apiKey = bankrApiKey({ env });
   if (config?.signer === "bankr") return apiKey ? bankrSigner(apiKey) : undefined;
   return maintainer(env) ?? (apiKey ? bankrSigner(apiKey) : undefined);
